@@ -85,7 +85,9 @@ high"). Nothing forces it. `MEDICATION_OVERDUE` does not depend on priority.
 
 - **Queue.** Redis ZSET `careround:task-deadlines` (`app.overdue.queue-key`): member = task `publicId`, score =
   deadline epoch-ms. `ZADD` after commit on create and care-plan generation; `ZREM` after commit on complete,
-  cancel, refuse and retract. Queue errors only log WARN (task writes never fail because Redis is down).
+  cancel, refuse and retract. These run on one background thread (ordered; backlog `app.overdue.enqueue-backlog`,
+  1000, then dropped), so a task write neither fails nor waits when Redis is down. Queue errors and drops only log
+  WARN; reconciliation re-queues. Redis timeouts (command and connect) are 500 ms.
 - **Worker.** Every `app.overdue.poll-ms` (2000) it reads due members (`ZRANGEBYSCORE -inf now LIMIT 0
   app.overdue.batch-size`) and claims each with `ZREM`; only the instance that removed it fires it, so several
   instances are safe. Firing is one transaction with a row lock: a task still `PENDING`/`IN_PROGRESS` whose deadline
