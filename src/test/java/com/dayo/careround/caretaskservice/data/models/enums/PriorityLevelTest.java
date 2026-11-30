@@ -45,4 +45,26 @@ class PriorityLevelTest {
     void neitherIs400() {
         assertThrows(BadRequestException.class, () -> PriorityLevel.resolve(null, null, "priority"));
     }
+
+    @Test
+    void neitherSentFallsBackToTheTypeDefault() {
+        assertEquals(3, PriorityLevel.resolve(null, null, "priority", 3));
+        assertEquals(5, PriorityLevel.resolve(null, null, "priority", 5));
+    }
+
+    @Test
+    void explicitValueWinsOverTheTypeDefault() {
+        assertEquals(1, PriorityLevel.resolve(null, PriorityLevel.LOW, "priority", 3));
+        assertEquals(2, PriorityLevel.resolve(2, null, "priority", 3));
+    }
+
+    @Test
+    void disagreeingPairIsStill400WithAFallback() {
+        assertThrows(BadRequestException.class, () -> PriorityLevel.resolve(1, PriorityLevel.HIGH, "priority", 3));
+    }
+
+    @Test
+    void neitherAndNoFallbackIs400() {
+        assertThrows(BadRequestException.class, () -> PriorityLevel.resolve(null, null, "priority", null));
+    }
 }

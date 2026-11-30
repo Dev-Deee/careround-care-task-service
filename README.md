@@ -68,7 +68,12 @@ UPDATE care_tasks t SET ward_id = x.ward_id FROM tmp_patient_wards x
 accepted and returned: 1 or less → LOW, 2 → MEDIUM, 3 or more → HIGH. The level is **derived from the stored
 int** (no column, nothing to backfill); a request with only `priorityLevel` stores 1 / 2 / 3. Sending neither, or
 both disagreeing (e.g. `priority: 1, priorityLevel: HIGH`) → 400. The same applies to task types
-(`defaultPriority` / `defaultPriorityLevel`). Responses add `priorityLevel` / `defaultPriorityLevel`; the list
+(`defaultPriority` / `defaultPriorityLevel`).
+
+**Default from the task type (FR-2.3):** when a care task is created with **neither** `priorityLevel` nor
+`priority`, it takes the task type's `defaultPriority` (the stored int is copied as is, so `priorityLevel` is the
+type's `defaultPriorityLevel`). An explicit value always wins over the default; both sent and disagreeing is still
+400. Task types themselves still require a priority. Responses add `priorityLevel` / `defaultPriorityLevel`; the list
 takes `priorityLevel`; stats add `byPriorityLevel` (`byPriority` deprecated).
 
 **Medication task types should be configured with `defaultPriorityLevel: HIGH`** (FR-2.3, "medication defaults

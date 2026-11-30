@@ -73,7 +73,9 @@ public class CareTaskService {
         task.setPatientId(request.patientId());
         task.setWardId(patientLookupClient.wardOf(request.patientId()));
         task.setType(taskType);
-        task.setPriority(PriorityLevel.resolve(request.priority(), request.priorityLevel(), "priority"));
+        // FR-2.3: neither priority field sent -> the task type's defaultPriority (stored as is; level derived from it).
+        task.setPriority(PriorityLevel.resolve(request.priority(), request.priorityLevel(), "priority",
+                taskType.getDefaultPriority()));
         task.setOrigin(request.origin());
         task.setCarePlanId(request.carePlanId());
         if (request.carePlanId() != null) {
