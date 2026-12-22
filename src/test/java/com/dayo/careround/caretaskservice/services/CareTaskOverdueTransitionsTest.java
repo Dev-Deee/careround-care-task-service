@@ -70,9 +70,52 @@ class CareTaskOverdueTransitionsTest {
         assertEquals(CareTaskStatus.COMPLETED, t.getStatus());
         assertNotNull(t.getCompletedAt());
         ArgumentCaptor<OutboxEvent> ev = ArgumentCaptor.forClass(OutboxEvent.class);
-        verify(outbox).save(ev.capture());
-        assertEquals("MEDICATION_ADMINISTERED", ev.getValue().getEventType());
+        verify(outbox, times(2)).save(ev.capture());
+        assertEquals(java.util.List.of("MEDICATION_ADMINISTERED", "TASK_COMPLETED"),
+                ev.getAllValues().stream().map(OutboxEvent::getEventType).toList());
         verify(scheduler).removeAfterCommit(t.getPublicId());
+    }
+
+    @Test
+    void overdueTaskPublishesTaskCompletedWithIdsOnly() throws Exception {
+        UUID nurse = UUID.randomUUID();
+        CareTask t = overdue(nurse);
+        t.setWardId(UUID.randomUUID());
+        service.complete(t.getPublicId(), nurse);
+        ArgumentCaptor<OutboxEvent> ev = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox).save(ev.capture());
+        assertEquals("TASK_COMPLETED", ev.getValue().getEventType());
+        assertEquals("task-completed-" + t.getId(), ev.getValue().getIdempotencyKey());
+        var payload = new ObjectMapper().readTree(ev.getValue().getPayload());
+        assertEquals(t.getPublicId().toString(), payload.get("taskPublicId").asText());
+        assertEquals(nurse.toString(), payload.get("completedBy").asText());
+        assertEquals(t.getCompletedAt().toString(), payload.get("occurredAt").asText());
+        assertEquals(5, payload.size());
+    }
+
+    @Test
+    void aClaimedOverdueTaskStillPublishesTaskCompleted() {
+        UUID nurse = UUID.randomUUID();
+        CareTask t = overdue(null);
+        service.claimOrStart(t.getPublicId(), nurse);
+        service.complete(t.getPublicId(), nurse);
+        verify(outbox).save(argThat(e -> e.getEventType().equals("TASK_COMPLETED")));
+    }
+
+    @Test
+    void aTaskCompletedOnTimePublishesNoTaskCompleted() {
+        UUID nurse = UUID.randomUUID();
+        CareTask t = overdue(nurse);
+        t.setStatus(CareTaskStatus.IN_PROGRESS);
+        service.complete(t.getPublicId(), nurse);
+        verify(outbox, never()).save(any());
+    }
+
+    @Test
+    void aRejectedCompletionPublishesNothing() {
+        CareTask t = overdue(UUID.randomUUID());
+        assertThrows(InvalidTaskStateException.class, () -> service.complete(t.getPublicId(), UUID.randomUUID()));
+        verify(outbox, never()).save(any());
     }
 
     @Test

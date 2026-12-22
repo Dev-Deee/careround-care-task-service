@@ -25,7 +25,14 @@ public enum PriorityLevel {
 
     // The int to store for a request that may carry either form. Neither -> 400; both but disagreeing -> 400.
     public static int resolve(Integer priority, PriorityLevel level, String field) {
+        return resolve(priority, level, field, null);
+    }
+
+    // As above, but when neither is sent, use fallback (e.g. the task type's defaultPriority) instead of 400.
+    // An explicit value always wins over the fallback; both sent and disagreeing is still 400.
+    public static int resolve(Integer priority, PriorityLevel level, String field, Integer fallback) {
         if (priority == null && level == null) {
+            if (fallback != null) return fallback;
             throw new BadRequestException(field + "Level (LOW, MEDIUM, HIGH) is required");
         }
         if (level == null) return priority;
