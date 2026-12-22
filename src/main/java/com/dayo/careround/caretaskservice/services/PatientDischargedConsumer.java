@@ -23,8 +23,9 @@ public class PatientDischargedConsumer {
     @KafkaListener(topics = "PATIENT_DISCHARGED", groupId = "care-task-service-group")
     public void handle(ConsumerRecord<String, String> record) throws JsonProcessingException {
         UUID patientId = patientIdOf(objectMapper.readTree(record.value()), record.key());
+        int plans = canceller.deactivatePlansForDischarge(patientId);
         int cancelled = canceller.cancelForDischarge(patientId);
-        log.info("PATIENT_DISCHARGED {}: {} open task(s) cancelled", record.key(), cancelled);
+        log.info("PATIENT_DISCHARGED {}: {} care plan(s) deactivated, {} open task(s) cancelled", record.key(), plans, cancelled);
     }
 
     static UUID patientIdOf(JsonNode event, String key) {

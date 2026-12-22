@@ -2,6 +2,8 @@ package com.dayo.careround.caretaskservice.services;
 
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
+import com.dayo.careround.caretaskservice.data.models.CarePlan;
+import com.dayo.careround.caretaskservice.data.repositories.CarePlanRepository;
 import com.dayo.careround.caretaskservice.data.repositories.CareTaskRepository;
 import com.dayo.careround.caretaskservice.overdue.OverdueScheduler;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * PATIENT_DISCHARGED: every task still owed (PENDING, IN_PROGRESS, OVERDUE) is cancelled by the system with reason
+ * PATIENT_DISCHARGED: the patient's active care plans are deactivated (no more generated tasks), and every task still owed (PENDING, IN_PROGRESS, OVERDUE) is cancelled by the system with reason
  * PATIENT_DISCHARGED. COMPLETED and other ended tasks are left alone. Writes no outbox event (no TASK_COMPLETED, no
  * MEDICATION_ADMINISTERED). Each cancelled task's timer is dropped after commit; a timer that fires anyway finds the
  * task CANCELLED and does nothing (OverdueProcessor). A redelivery finds nothing to cancel.
@@ -28,7 +30,20 @@ public class DischargeTaskCanceller {
     static final List<CareTaskStatus> OPEN = List.of(CareTaskStatus.PENDING, CareTaskStatus.IN_PROGRESS, CareTaskStatus.OVERDUE);
 
     private final CareTaskRepository careTaskRepository;
+    private final CarePlanRepository carePlanRepository;
     private final OverdueScheduler overdueScheduler;
+
+    // Plans first, so the care-plan sweep generates nothing new for the patient once this commits.
+    @Transactional
+    public int deactivatePlansForDischarge(UUID patientId) {
+        List<CarePlan> plans = carePlanRepository.findByPatientIdAndActive(patientId, true);
+        for (CarePlan plan : plans) {
+            plan.setActive(false);
+            carePlanRepository.save(plan);
+            log.info("AUDIT care plan {} deactivated by SYSTEM: {}", plan.getPublicId(), REASON);
+        }
+        return plans.size();
+    }
 
     @Transactional
     public int cancelForDischarge(UUID patientId) {

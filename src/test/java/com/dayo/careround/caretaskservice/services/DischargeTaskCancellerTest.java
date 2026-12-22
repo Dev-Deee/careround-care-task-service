@@ -2,6 +2,8 @@ package com.dayo.careround.caretaskservice.services;
 
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
+import com.dayo.careround.caretaskservice.data.models.CarePlan;
+import com.dayo.careround.caretaskservice.data.repositories.CarePlanRepository;
 import com.dayo.careround.caretaskservice.data.repositories.CareTaskRepository;
 import com.dayo.careround.caretaskservice.overdue.OverdueScheduler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,7 +22,8 @@ class DischargeTaskCancellerTest {
 
     private final CareTaskRepository tasks = mock(CareTaskRepository.class);
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
-    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, scheduler);
+    private final CarePlanRepository plans = mock(CarePlanRepository.class);
+    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, plans, scheduler);
     private final UUID patient = UUID.randomUUID();
 
     private CareTask task(CareTaskStatus status) {
@@ -53,6 +56,27 @@ class DischargeTaskCancellerTest {
         canceller.cancelForDischarge(patient);
         verify(tasks).lockByPatientIdAndStatusIn(patient,
                 List.of(CareTaskStatus.PENDING, CareTaskStatus.IN_PROGRESS, CareTaskStatus.OVERDUE));
+    }
+
+    @Test
+    void theActiveCarePlansAreDeactivatedSoNoTaskIsGeneratedAfterDischarge() {
+        CarePlan a = new CarePlan(), b = new CarePlan();
+        a.setPatientId(patient); b.setPatientId(patient);
+        when(plans.findByPatientIdAndActive(patient, true)).thenReturn(List.of(a, b));
+
+        assertThat(canceller.deactivatePlansForDischarge(patient)).isEqualTo(2);
+
+        assertThat(a.isActive()).isFalse();
+        assertThat(b.isActive()).isFalse();
+        verify(plans).save(a);
+        verify(plans).save(b);
+    }
+
+    @Test
+    void aRedeliveryDeactivatesNoPlan() {
+        when(plans.findByPatientIdAndActive(patient, true)).thenReturn(List.of());
+        assertThat(canceller.deactivatePlansForDischarge(patient)).isZero();
+        verify(plans, never()).save(any());
     }
 
     @Test
