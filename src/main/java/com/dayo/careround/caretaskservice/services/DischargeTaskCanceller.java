@@ -1,0 +1,47 @@
+package com.dayo.careround.caretaskservice.services;
+
+import com.dayo.careround.caretaskservice.data.models.CareTask;
+import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
+import com.dayo.careround.caretaskservice.data.repositories.CareTaskRepository;
+import com.dayo.careround.caretaskservice.overdue.OverdueScheduler;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * PATIENT_DISCHARGED: every task still owed (PENDING, IN_PROGRESS, OVERDUE) is cancelled by the system with reason
+ * PATIENT_DISCHARGED. COMPLETED and other ended tasks are left alone. Writes no outbox event (no TASK_COMPLETED, no
+ * MEDICATION_ADMINISTERED). Each cancelled task's timer is dropped after commit; a timer that fires anyway finds the
+ * task CANCELLED and does nothing (OverdueProcessor). A redelivery finds nothing to cancel.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DischargeTaskCanceller {
+
+    public static final UUID SYSTEM_ACTOR = new UUID(0L, 0L); // same as notification-service's Escalation.SYSTEM
+    public static final String REASON = "PATIENT_DISCHARGED";
+    static final List<CareTaskStatus> OPEN = List.of(CareTaskStatus.PENDING, CareTaskStatus.IN_PROGRESS, CareTaskStatus.OVERDUE);
+
+    private final CareTaskRepository careTaskRepository;
+    private final OverdueScheduler overdueScheduler;
+
+    @Transactional
+    public int cancelForDischarge(UUID patientId) {
+        List<CareTask> open = careTaskRepository.lockByPatientIdAndStatusIn(patientId, OPEN);
+        for (CareTask task : open) {
+            CareTaskStatus was = task.getStatus();
+            task.setStatus(CareTaskStatus.CANCELLED);
+            task.setCancelledBy(SYSTEM_ACTOR);
+            task.setCancellationReason(REASON);
+            careTaskRepository.save(task);
+            overdueScheduler.removeAfterCommit(task.getPublicId());
+            log.info("AUDIT task {} cancelled by SYSTEM: {} (was {})", task.getPublicId(), REASON, was);
+        }
+        return open.size();
+    }
+}

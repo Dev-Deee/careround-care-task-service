@@ -117,6 +117,18 @@ high"). Nothing forces it. `MEDICATION_OVERDUE` does not depend on priority.
 `MedicationDetails` row exists, decided when the event is built (details attached after creation but before the
 deadline count). A doctor order without details is a normal task: `TASK_OVERDUE` if HIGH, otherwise nothing.
 
+## Discharge (Phase 10c)
+
+Consumes `PATIENT_DISCHARGED` (patient-service). Every task of the patient that is still owed (PENDING, IN_PROGRESS,
+OVERDUE) becomes CANCELLED with `cancelledBy` = the system actor `00000000-0000-0000-0000-000000000000` and
+`cancellationReason` = `PATIENT_DISCHARGED`. COMPLETED, REFUSED, RETRACTED and already cancelled tasks are left alone.
+No outbox event is written (no `TASK_COMPLETED`, no `MEDICATION_ADMINISTERED`). Each cancelled task leaves the
+deadline queue after commit; a timer that fires anyway finds the task CANCELLED and does nothing. The tasks are
+row-locked in id order; a redelivery finds nothing to cancel. Failures are retried 1/2/4/8 s, then go to
+`PATIENT_DISCHARGED-dlt`; an event without a valid `patientPublicId` goes there at once.
+
+Care plans are not deactivated on discharge (not in Phase 10c's scope): an active plan keeps generating tasks.
+
 ## Errors
 
 Every error uses the body `{"status", "error", "message", "timestamp"}`.
