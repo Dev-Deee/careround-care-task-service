@@ -119,7 +119,8 @@ deadline count). A doctor order without details is a normal task: `TASK_OVERDUE`
 
 ## Discharge (Phase 10c)
 
-Consumes `PATIENT_DISCHARGED` (patient-service). Every task of the patient that is still owed (PENDING, IN_PROGRESS,
+Consumes `PATIENT_DISCHARGED` (patient-service). First the patient's active care plans are deactivated, so the
+care-plan sweep generates no more tasks for them. Then every task of the patient that is still owed (PENDING, IN_PROGRESS,
 OVERDUE) becomes CANCELLED with `cancelledBy` = the system actor `00000000-0000-0000-0000-000000000000` and
 `cancellationReason` = `PATIENT_DISCHARGED`. COMPLETED, REFUSED, RETRACTED and already cancelled tasks are left alone.
 No outbox event is written (no `TASK_COMPLETED`, no `MEDICATION_ADMINISTERED`). Each cancelled task leaves the
@@ -127,7 +128,8 @@ deadline queue after commit; a timer that fires anyway finds the task CANCELLED 
 row-locked in id order; a redelivery finds nothing to cancel. Failures are retried 1/2/4/8 s, then go to
 `PATIENT_DISCHARGED-dlt`; an event without a valid `patientPublicId` goes there at once.
 
-Care plans are not deactivated on discharge (not in Phase 10c's scope): an active plan keeps generating tasks.
+`complete()` takes the same row lock, so a completion racing the cancellation never overwrites it: the second one
+to commit sees the first's result (a completion after the cancellation is refused with 409).
 
 ## Errors
 
