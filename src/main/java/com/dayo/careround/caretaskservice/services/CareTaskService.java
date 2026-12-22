@@ -145,7 +145,10 @@ public class CareTaskService {
 
     @Transactional
     public CareTaskResponse complete(UUID publicId, UUID nurseId) {
-        CareTask task = findOrThrow(publicId);
+        // Row lock, as the discharge cancellation and the overdue timer take: a completion racing a cancellation
+        // either completes first or then sees CANCELLED and is refused; it never overwrites the cancellation.
+        CareTask task = careTaskRepository.findForUpdateByPublicId(publicId)
+                .orElseThrow(() -> new CareTaskNotFoundException("No care task with that public id"));
 
         // OVERDUE completes too (late care is still recorded, and medication still publishes MEDICATION_ADMINISTERED).
         if (task.getStatus() != CareTaskStatus.IN_PROGRESS && task.getStatus() != CareTaskStatus.OVERDUE) {
