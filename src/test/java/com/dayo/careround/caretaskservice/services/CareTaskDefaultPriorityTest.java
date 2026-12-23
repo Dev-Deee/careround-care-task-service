@@ -29,7 +29,7 @@ class CareTaskDefaultPriorityTest {
     private final PatientLookupClient patients = mock(PatientLookupClient.class);
     private final CareTaskService service = new CareTaskService(tasks, types, mock(OutboxEventRepository.class),
             mock(CarePlanRepository.class), patients, new ObjectMapper(),
-            new MedicationRule(mock(MedicationDetailsRepository.class)), mock(OverdueScheduler.class));
+            new MedicationRule(mock(MedicationDetailsRepository.class)), mock(OverdueScheduler.class), mock(PatientGate.class));
 
     private final TaskTypeDefinition type = new TaskTypeDefinition();
 

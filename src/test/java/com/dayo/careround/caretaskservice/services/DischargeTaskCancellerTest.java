@@ -23,7 +23,8 @@ class DischargeTaskCancellerTest {
     private final CareTaskRepository tasks = mock(CareTaskRepository.class);
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
     private final CarePlanRepository plans = mock(CarePlanRepository.class);
-    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, plans, scheduler);
+    private final PatientGate gate = mock(PatientGate.class);
+    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, plans, scheduler, gate);
     private final UUID patient = UUID.randomUUID();
 
     private CareTask task(CareTaskStatus status) {
@@ -62,7 +63,7 @@ class DischargeTaskCancellerTest {
     void theActiveCarePlansAreDeactivatedSoNoTaskIsGeneratedAfterDischarge() {
         CarePlan a = new CarePlan(), b = new CarePlan();
         a.setPatientId(patient); b.setPatientId(patient);
-        when(plans.findByPatientIdAndActive(patient, true)).thenReturn(List.of(a, b));
+        when(plans.lockActiveByPatientId(patient)).thenReturn(List.of(a, b));
 
         assertThat(canceller.deactivatePlansForDischarge(patient)).isEqualTo(2);
 
@@ -74,7 +75,7 @@ class DischargeTaskCancellerTest {
 
     @Test
     void aRedeliveryDeactivatesNoPlan() {
-        when(plans.findByPatientIdAndActive(patient, true)).thenReturn(List.of());
+        when(plans.lockActiveByPatientId(patient)).thenReturn(List.of());
         assertThat(canceller.deactivatePlansForDischarge(patient)).isZero();
         verify(plans, never()).save(any());
     }
@@ -85,6 +86,17 @@ class DischargeTaskCancellerTest {
         assertThat(canceller.cancelForDischarge(patient)).isZero();
         verify(tasks, never()).save(any());
         verifyNoInteractions(scheduler);
+    }
+
+    @Test
+    void theDischargeIsRecordedUnderThePatientLockBeforeAnyPlanOrTaskIsTouched() {
+        java.time.Instant at = java.time.Instant.parse("2026-12-23T09:00:00Z");
+        canceller.discharge(patient, at);
+
+        var order = inOrder(gate, plans, tasks);
+        order.verify(gate).lockAndRecordDischarge(patient, at);
+        order.verify(plans).lockActiveByPatientId(patient);
+        order.verify(tasks).lockByPatientIdAndStatusIn(eq(patient), any());
     }
 
     @Test

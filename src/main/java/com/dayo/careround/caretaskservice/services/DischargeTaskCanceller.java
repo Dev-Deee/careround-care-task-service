@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import java.time.Instant;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import com.dayo.careround.caretaskservice.data.models.CarePlan;
@@ -32,11 +33,20 @@ public class DischargeTaskCanceller {
     private final CareTaskRepository careTaskRepository;
     private final CarePlanRepository carePlanRepository;
     private final OverdueScheduler overdueScheduler;
+    private final PatientGate patientGate;
+
+    public record Result(int plansDeactivated, int tasksCancelled) {}
+
+    // One transaction: patient lock, record the discharge, then plans, then tasks. A crash leaves all of it or none.
+    @Transactional
+    public Result discharge(UUID patientId, Instant dischargedAt) {
+        patientGate.lockAndRecordDischarge(patientId, dischargedAt);
+        return new Result(deactivatePlansForDischarge(patientId), cancelForDischarge(patientId));
+    }
 
     // Plans first, so the care-plan sweep generates nothing new for the patient once this commits.
-    @Transactional
-    public int deactivatePlansForDischarge(UUID patientId) {
-        List<CarePlan> plans = carePlanRepository.findByPatientIdAndActive(patientId, true);
+    int deactivatePlansForDischarge(UUID patientId) {
+        List<CarePlan> plans = carePlanRepository.lockActiveByPatientId(patientId);
         for (CarePlan plan : plans) {
             plan.setActive(false);
             carePlanRepository.save(plan);
@@ -45,8 +55,7 @@ public class DischargeTaskCanceller {
         return plans.size();
     }
 
-    @Transactional
-    public int cancelForDischarge(UUID patientId) {
+    int cancelForDischarge(UUID patientId) {
         List<CareTask> open = careTaskRepository.lockByPatientIdAndStatusIn(patientId, OPEN);
         for (CareTask task : open) {
             CareTaskStatus was = task.getStatus();

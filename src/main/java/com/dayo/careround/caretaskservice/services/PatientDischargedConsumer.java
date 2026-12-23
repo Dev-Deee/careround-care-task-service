@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import java.time.Instant;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,10 +23,20 @@ public class PatientDischargedConsumer {
 
     @KafkaListener(topics = "PATIENT_DISCHARGED", groupId = "care-task-service-group")
     public void handle(ConsumerRecord<String, String> record) throws JsonProcessingException {
-        UUID patientId = patientIdOf(objectMapper.readTree(record.value()), record.key());
-        int plans = canceller.deactivatePlansForDischarge(patientId);
-        int cancelled = canceller.cancelForDischarge(patientId);
-        log.info("PATIENT_DISCHARGED {}: {} care plan(s) deactivated, {} open task(s) cancelled", record.key(), plans, cancelled);
+        JsonNode event = objectMapper.readTree(record.value());
+        UUID patientId = patientIdOf(event, record.key());
+        DischargeTaskCanceller.Result result = canceller.discharge(patientId, dischargedAtOf(event));
+        log.info("PATIENT_DISCHARGED {}: {} care plan(s) deactivated, {} open task(s) cancelled", record.key(),
+                result.plansDeactivated(), result.tasksCancelled());
+    }
+
+    // Informational only, so a missing or odd time never blocks the discharge.
+    static Instant dischargedAtOf(JsonNode event) {
+        try {
+            return Instant.parse(event.get("dischargedAt").asText());
+        } catch (RuntimeException e) {
+            return Instant.now();
+        }
     }
 
     static UUID patientIdOf(JsonNode event, String key) {

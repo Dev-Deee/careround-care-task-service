@@ -47,6 +47,7 @@ public class CareTaskService {
     private final ObjectMapper objectMapper;
     private final MedicationRule medicationRule;
     private final OverdueScheduler overdueScheduler;
+    private final PatientGate patientGate;
 
     @Transactional
     public CareTaskResponse create(UUID createdBy, String creatorRole, CreateCareTaskRequest request) {
@@ -91,6 +92,8 @@ public class CareTaskService {
         task.setCreatedBy(createdBy);
         task.setUndoWindowExpiresAt(Instant.now().plus(UNDO_WINDOW));
 
+        // Last step before the write: whichever of this and the patient's discharge gets the lock first, no task stays open.
+        patientGate.lockForNewWork(request.patientId());
         careTaskRepository.save(task);
         overdueScheduler.scheduleAfterCommit(task.getPublicId(), task.getDeadline());
         return toResponse(task);
