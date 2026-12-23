@@ -6,11 +6,9 @@ import com.dayo.careround.caretaskservice.data.repositories.OutboxEventRepositor
 import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -40,8 +38,15 @@ class OutboxDeliveryTest {
         return e;
     }
 
+    // Behaves as the query does: status, due time, held topics, order and page size.
     private void pending(OutboxEvent... events) {
-        when(rows.findByStatusAndNextRetryAtLessThanEqual(eq(OutboxStatus.PENDING), any(), any())).thenReturn(new PageImpl<>(List.of(events)));
+        when(rows.findDue(any(), any(), any(), any())).thenAnswer(i -> {
+            assertThat(i.<java.util.Collection<String>>getArgument(2)).isNotEmpty();
+            return java.util.Arrays.stream(events).filter(e -> e.getStatus() == i.getArgument(0))
+                    .filter(e -> !e.getNextRetryAt().isAfter(i.getArgument(1)))
+                    .filter(e -> !i.<java.util.Collection<String>>getArgument(2).contains(e.getEventType()))
+                    .limit(i.<org.springframework.data.domain.Pageable>getArgument(3).getPageSize()).toList();
+        });
     }
 
     private static CompletableFuture<SendResult<String, String>> failed(Exception e) {
@@ -98,28 +103,73 @@ class OutboxDeliveryTest {
         assertThat(b.getAttempts()).isZero();
     }
 
-    @Test
-    void oneTopicThatFailsHoldsUpOnlyItsOwnEvents() {
-        OutboxEvent a = row("a"), b = row("b"), other = row("other");
-        other.setEventType("OTHER");
-        pending(a, b, other);
-        when(kafka.send(eq("T"), any(), any())).thenAnswer(i -> failed(new TimeoutException("Topic T not present in metadata")));
-        when(kafka.send("OTHER", "other", "{}")).thenReturn(CompletableFuture.completedFuture(null));
-        when(kafka.send("health-check", "ping")).thenReturn(CompletableFuture.completedFuture(null));
-        for (int i = 0; i < 20; i++) publisher.processPendingEvents();
+    private static OutboxEvent of(OutboxEvent e, String topic) {
+        e.setEventType(topic);
+        return e;
+    }
 
-        assertThat(other.getStatus()).isEqualTo(OutboxStatus.SENT);
-        assertThat(b.getAttempts()).isZero(); // skipped, not tried one by one
-        assertThat(a.getStatus()).isEqualTo(OutboxStatus.PENDING);
-        assertThat(Duration.between(Instant.now(), a.getNextRetryAt())).isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60));
+    private static CompletableFuture<SendResult<String, String>> ok() {
+        return CompletableFuture.completedFuture(null);
     }
 
     @Test
-    void eventsAreReadInTheOrderTheyWereWritten() {
-        pending();
+    void oneTopicThatFailsHoldsUpOnlyItselfHoweverManyEventsItHas() {
+        OutboxEvent[] all = new OutboxEvent[151];
+        for (int i = 0; i < 150; i++) all[i] = row("bad-" + i);
+        all[150] = of(row("other"), "OTHER");
+        pending(all);
+        when(kafka.send(eq("T"), any(), any())).thenAnswer(i -> failed(new TimeoutException("Topic T not present in metadata")));
+        when(kafka.send("OTHER", "other", "{}")).thenReturn(ok());
+        when(kafka.send("health-check", "ping")).thenReturn(ok());
+        for (int i = 0; i < 20; i++) publisher.processPendingEvents();
+
+        assertThat(all[150].getStatus()).isEqualTo(OutboxStatus.SENT);
+        verify(kafka, times(2)).send(eq("T"), any(), any()); // the first event, twice, then the whole topic waits
+        assertThat(all[0].getStatus()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    @Test
+    void aTopicThatRecoversSendsItsEventsInOrder() throws Exception {
+        OutboxEvent a = row("a"), b = row("b");
+        pending(a, b);
+        when(kafka.send(eq("T"), any(), any())).thenAnswer(i -> failed(new TimeoutException("no metadata")));
+        when(kafka.send("health-check", "ping")).thenReturn(ok());
         publisher.processPendingEvents();
-        verify(rows).findByStatusAndNextRetryAtLessThanEqual(any(), any(),
-                argThat(p -> p.getSort().equals(org.springframework.data.domain.Sort.by("nextRetryAt", "createdAt"))));
+        clearInvocations(kafka);
+        when(kafka.send(eq("T"), any(), any())).thenReturn(ok());
+        publisher.processPendingEvents(); // still on hold
+        verify(kafka, never()).send(eq("T"), any(), any());
+
+        var held = OutboxEventPublisher.class.getDeclaredField("held");
+        held.setAccessible(true);
+        ((java.util.Map<?, ?>) held.get(publisher)).clear(); // the hold has run out
+        publisher.processPendingEvents();
+        var order = inOrder(kafka);
+        order.verify(kafka).send("T", "a", "{}");
+        order.verify(kafka).send("T", "b", "{}");
+    }
+
+    @Test
+    void kafkaReturningBetweenTheSendAndThePingDelaysNothingAndKeepsTheOrder() {
+        OutboxEvent a = row("a"), b = row("b");
+        a.setAttempts(7); // from the outage so far
+        pending(a, b);
+        when(kafka.send("T", "a", "{}")).thenReturn(failed(new TimeoutException("no broker")), ok());
+        when(kafka.send("T", "b", "{}")).thenReturn(ok());
+        when(kafka.send("health-check", "ping")).thenReturn(ok());
+        publisher.processPendingEvents();
+
+        assertThat(List.of(a.getStatus(), b.getStatus())).containsOnly(OutboxStatus.SENT);
+        var order = inOrder(kafka);
+        order.verify(kafka, times(2)).send("T", "a", "{}");
+        order.verify(kafka).send("T", "b", "{}");
+    }
+
+    @Test
+    void theQueryReadsEventsInTheOrderTheyWereWritten() throws Exception {
+        var query = java.util.Arrays.stream(OutboxEventRepository.class.getDeclaredMethods()).filter(m -> m.getName().equals("findDue")).findFirst()
+                .orElseThrow().getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+        assertThat(query).contains("not in :held").endsWith("order by e.nextRetryAt, e.createdAt");
     }
 
     @Test

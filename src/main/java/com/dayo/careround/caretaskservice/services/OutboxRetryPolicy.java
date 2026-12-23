@@ -11,24 +11,14 @@ import java.time.Instant;
 @Component
 public class OutboxRetryPolicy {
 
-    private static final long MAX_BACKOFF_SECONDS = 60;
-
     public void recordSuccess(OutboxEvent event) {
         event.setStatus(OutboxStatus.SENT);
     }
 
-    // Kafka is down: the event stays PENDING and due, however long that lasts.
-    public void recordOutage(OutboxEvent event) {
-        event.setAttempts(event.getAttempts() + 1);
-        event.setLastAttemptAt(Instant.now());
-    }
-
-    // Only this event's topic fails: retried for as long as that lasts, at most a minute apart.
+    // Not confirmed: the event stays PENDING and due, however long that lasts, so an outage never strands one.
     public void recordFailure(OutboxEvent event) {
         event.setAttempts(event.getAttempts() + 1);
         event.setLastAttemptAt(Instant.now());
-        long backoffSeconds = event.getAttempts() >= 4 ? MAX_BACKOFF_SECONDS : (long) Math.pow(2, event.getAttempts()) * 5;
-        event.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
     }
 
     // Kafka refused the event itself (too large, not serialisable): retrying cannot help.
