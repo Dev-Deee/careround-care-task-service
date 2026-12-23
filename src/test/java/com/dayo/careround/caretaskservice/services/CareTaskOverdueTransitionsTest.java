@@ -163,7 +163,8 @@ class CareTaskOverdueTransitionsTest {
             t.setWardId(UUID.randomUUID());
             t.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
             if (retract) service.retract(t.getPublicId(), t.getCreatedBy());
-            else service.cancel(t.getPublicId(), t.getCreatedBy(), new CancelCareTaskRequest("free text about the patient"));
+            else assertEquals("free text about the patient",
+                    service.cancel(t.getPublicId(), t.getCreatedBy(), new CancelCareTaskRequest("free text about the patient")).cancellationReason());
 
             ArgumentCaptor<OutboxEvent> ev = ArgumentCaptor.forClass(OutboxEvent.class);
             verify(outbox).save(ev.capture());

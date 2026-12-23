@@ -7,6 +7,8 @@ option java_multiple_files = true;
 
 service CareTaskQueryService {
   rpc GetPendingTaskIds (PendingTaskIdsRequest) returns (PendingTaskIdsResponse);
+  // Additive: where a manually escalated task belongs. ward_id is empty when the task has none.
+  rpc GetTaskWard (TaskWardRequest) returns (TaskWardResponse);
 }
 
 message PendingTaskIdsRequest {
@@ -15,4 +17,13 @@ message PendingTaskIdsRequest {
 
 message PendingTaskIdsResponse {
   repeated string task_ids = 1;
+}
+
+message TaskWardRequest {
+  string task_id = 1; // the task's publicId
+}
+
+message TaskWardResponse {
+  bool found = 1;
+  string ward_id = 2;
 }

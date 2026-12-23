@@ -161,6 +161,7 @@ plain environment variables work too.
 | `DB_PASSWORD` | Postgres password |
 | `JWT_PUBLIC_KEY` | RSA public key used to verify access tokens; same value in every service. PEM on one line, `|` for newlines |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka (root docker-compose: careround-kafka) |
+| `CARE_TASK_GRPC_BIND_ADDRESS` | address the gRPC server (9094) listens on; default `127.0.0.1`, this machine only. The calls carry no login: never publish the port |
 
 ## Run
 

@@ -27,5 +27,6 @@ public record CareTaskResponse(
         boolean overdueDerived,
         UUID taskTypeId,
         PriorityLevel priorityLevel,
-        Instant overdueAt // when the overdue timer fired; null unless it has
+        Instant overdueAt, // when the overdue timer fired; null unless it has
+        String cancellationReason // PATIENT_DISCHARGED when the discharge cancelled it; null unless CANCELLED
 ) {}
