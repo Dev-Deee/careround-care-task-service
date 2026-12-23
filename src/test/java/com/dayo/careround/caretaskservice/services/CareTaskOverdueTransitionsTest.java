@@ -45,6 +45,7 @@ class CareTaskOverdueTransitionsTest {
         t.setDeadline(Instant.now().minusSeconds(60));
         t.setUndoWindowExpiresAt(Instant.now());
         when(tasks.findByPublicId(t.getPublicId())).thenReturn(Optional.of(t));
+        when(tasks.findForUpdateByPublicId(t.getPublicId())).thenReturn(Optional.of(t));
         when(details.findByCareTaskId(t.getId())).thenReturn(Optional.empty());
         return t;
     }
@@ -141,5 +142,15 @@ class CareTaskOverdueTransitionsTest {
         assertTrue(rule.isMedication(t));
         t.setOrigin(CareTaskOrigin.NURSING_CARE_PLAN);
         assertFalse(rule.isMedication(t)); // details only count on a doctor order
+    }
+
+    @Test
+    void completeTakesTheRowLockAndACancelledTaskCannotBeCompleted() {
+        UUID nurse = UUID.randomUUID();
+        CareTask t = overdue(nurse);
+        t.setStatus(CareTaskStatus.CANCELLED); // the discharge cancellation committed first
+        assertThrows(InvalidTaskStateException.class, () -> service.complete(t.getPublicId(), nurse));
+        verify(tasks).findForUpdateByPublicId(t.getPublicId());
+        verify(tasks, never()).findByPublicId(t.getPublicId());
     }
 }

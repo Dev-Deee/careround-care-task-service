@@ -26,6 +26,12 @@ public interface CareTaskRepository extends JpaRepository<CareTask, UUID>, JpaSp
     Optional<CareTask> findForUpdateByPublicId(@Param("publicId") UUID publicId);
 
     List<CareTask> findByStatusIn(Collection<CareTaskStatus> statuses);
+
+    // The patient's tasks in the given states, row-locked in id order (discharge cancellation).
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from CareTask t where t.patientId = :patientId and t.status in :statuses order by t.id")
+    List<CareTask> lockByPatientIdAndStatusIn(@Param("patientId") UUID patientId,
+                                             @Param("statuses") Collection<CareTaskStatus> statuses);
     List<CareTask> findByPatientId(UUID patientId);
     List<CareTask> findByAssignedNurseIdAndStatus(UUID assignedNurseId, CareTaskStatus status);
     List<CareTask> findByPatientIdAndStatusIn(UUID patientId, List<CareTaskStatus> statuses);
