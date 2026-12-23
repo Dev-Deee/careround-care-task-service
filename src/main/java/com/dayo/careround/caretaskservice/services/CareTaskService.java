@@ -309,7 +309,7 @@ public class CareTaskService {
                 task.getStatus(), task.getCreatedBy(), task.getUndoWindowExpiresAt(),
                 task.getCarePlanPublicId(), task.getWardId(), task.getCreatedAt(), task.getCompletedAt(),
                 CareTaskQueryService.isOverdueDerived(task, Instant.now()), task.getType().getId(),
-                PriorityLevel.fromInt(task.getPriority()), task.getOverdueAt()
+                PriorityLevel.fromInt(task.getPriority()), task.getOverdueAt(), task.getCancellationReason()
         );
     }
 }
