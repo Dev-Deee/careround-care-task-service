@@ -3,6 +3,7 @@ package com.dayo.careround.caretaskservice.grpc;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import com.dayo.careround.caretaskservice.data.repositories.CareTaskRepository;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import net.devh.boot.grpc.server.service.GrpcService;
@@ -32,6 +33,24 @@ public class CareTaskQueryGrpcService extends CareTaskQueryServiceGrpc.CareTaskQ
                 .build();
 
         responseObserver.onNext(response);
+        responseObserver.onCompleted();
+    }
+
+    @Override
+    public void getTaskWard(TaskWardRequest request, StreamObserver<TaskWardResponse> responseObserver) {
+        UUID taskId;
+        try {
+            taskId = UUID.fromString(request.getTaskId());
+        } catch (IllegalArgumentException e) {
+            responseObserver.onError(Status.INVALID_ARGUMENT.withDescription("task_id must be a UUID").asRuntimeException());
+            return;
+        }
+        TaskWardResponse.Builder reply = TaskWardResponse.newBuilder();
+        careTaskRepository.findByPublicId(taskId).ifPresent(task -> {
+            reply.setFound(true);
+            if (task.getWardId() != null) reply.setWardId(task.getWardId().toString());
+        });
+        responseObserver.onNext(reply.build());
         responseObserver.onCompleted();
     }
 }
