@@ -7,6 +7,7 @@ import com.dayo.careround.caretaskservice.data.models.TaskTypeDefinition;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskOrigin;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import com.dayo.careround.caretaskservice.data.repositories.*;
+import com.dayo.careround.caretaskservice.dto.request.CancelCareTaskRequest;
 import com.dayo.careround.caretaskservice.dto.request.RefuseCareTaskRequest;
 import com.dayo.careround.caretaskservice.exception.InvalidTaskStateException;
 import com.dayo.careround.caretaskservice.grpc.PatientLookupClient;
@@ -152,5 +153,38 @@ class CareTaskOverdueTransitionsTest {
         assertThrows(InvalidTaskStateException.class, () -> service.complete(t.getPublicId(), nurse));
         verify(tasks).findForUpdateByPublicId(t.getPublicId());
         verify(tasks, never()).findByPublicId(t.getPublicId());
+    }
+
+    @Test
+    void cancellingOrRetractingAnOverdueTaskPublishesTaskCancelledWithIdsOnly() throws Exception {
+        for (boolean retract : new boolean[]{false, true}) {
+            clearInvocations(outbox);
+            CareTask t = overdue(null);
+            t.setWardId(UUID.randomUUID());
+            t.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
+            if (retract) service.retract(t.getPublicId(), t.getCreatedBy());
+            else service.cancel(t.getPublicId(), t.getCreatedBy(), new CancelCareTaskRequest("free text about the patient"));
+
+            ArgumentCaptor<OutboxEvent> ev = ArgumentCaptor.forClass(OutboxEvent.class);
+            verify(outbox).save(ev.capture());
+            assertEquals("TASK_CANCELLED", ev.getValue().getEventType());
+            assertEquals("task-cancelled-" + t.getId(), ev.getValue().getIdempotencyKey());
+            var payload = new ObjectMapper().readTree(ev.getValue().getPayload());
+            assertEquals(t.getPublicId().toString(), payload.get("taskPublicId").asText());
+            assertEquals(t.getPatientId().toString(), payload.get("patientId").asText());
+            assertEquals(t.getCreatedBy().toString(), payload.get("cancelledBy").asText());
+            assertEquals(5, payload.size()); // no reason
+        }
+    }
+
+    @Test
+    void aTaskCancelledOrRetractedOnTimePublishesNothing() {
+        CareTask a = overdue(null), b = overdue(null);
+        a.setStatus(CareTaskStatus.PENDING);
+        b.setStatus(CareTaskStatus.PENDING);
+        b.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
+        service.cancel(a.getPublicId(), a.getCreatedBy(), new CancelCareTaskRequest("x"));
+        service.retract(b.getPublicId(), b.getCreatedBy());
+        verify(outbox, never()).save(any());
     }
 }

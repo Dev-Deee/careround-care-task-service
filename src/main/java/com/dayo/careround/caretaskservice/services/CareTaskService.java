@@ -114,9 +114,11 @@ public class CareTaskService {
             throw new UndoWindowExpiredException("The undo window for this task has passed");
         }
 
+        boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.RETRACTED);
         careTaskRepository.save(task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
+        if (hadGoneOverdue) publishTaskCancelled(task, callerId);
     }
 
     /**
@@ -167,32 +169,39 @@ public class CareTaskService {
         overdueScheduler.removeAfterCommit(task.getPublicId());
 
         publishMedicationAdministeredIfApplicable(task, nurseId);
-        if (hadGoneOverdue) publishTaskCompleted(task, nurseId);
+        if (hadGoneOverdue) {
+            publishOverdueTaskEnded(task, "TASK_COMPLETED", "task-completed-", "completedBy", nurseId, task.getCompletedAt());
+        }
 
         return toResponse(task);
     }
 
-    // Only for a task that had gone OVERDUE (its alert may still be open): consumers stop escalating it. Ids only.
-    private void publishTaskCompleted(CareTask task, UUID completedBy) {
+    // Only for a task that had gone OVERDUE (its alert may still be open): consumers stop escalating it. Ids only, so a
+    // cancellation's free-text reason is left out.
+    private void publishOverdueTaskEnded(CareTask task, String eventType, String keyPrefix, String actorField, UUID actor, Instant at) {
         try {
             Map<String, Object> payload = new HashMap<>();
             payload.put("taskPublicId", task.getPublicId().toString());
             payload.put("patientId", task.getPatientId().toString());
             payload.put("wardId", task.getWardId() != null ? task.getWardId().toString() : null);
-            payload.put("completedBy", completedBy.toString());
-            payload.put("occurredAt", task.getCompletedAt().toString());
+            payload.put(actorField, actor.toString());
+            payload.put("occurredAt", at.toString());
 
             OutboxEvent event = new OutboxEvent();
-            event.setIdempotencyKey("task-completed-" + task.getId());
-            event.setEventType("TASK_COMPLETED");
+            event.setIdempotencyKey(keyPrefix + task.getId());
+            event.setEventType(eventType);
             event.setStatus(OutboxStatus.PENDING);
             event.setPayload(objectMapper.writeValueAsString(payload));
             event.setAttempts(0);
             event.setNextRetryAt(Instant.now());
             outboxEventRepository.save(event);
         } catch (Exception e) {
-            log.error("Failed to build TASK_COMPLETED outbox event: {}", e.getMessage(), e);
+            log.error("Failed to build {} outbox event: {}", eventType, e.getMessage(), e);
         }
+    }
+
+    private void publishTaskCancelled(CareTask task, UUID cancelledBy) {
+        publishOverdueTaskEnded(task, "TASK_CANCELLED", "task-cancelled-", "cancelledBy", cancelledBy, Instant.now());
     }
 
     private void publishMedicationAdministeredIfApplicable(CareTask task, UUID administeredBy) {
@@ -235,11 +244,13 @@ public class CareTaskService {
             throw new InvalidTaskStateException("Cannot cancel a task in state " + task.getStatus());
         }
 
+        boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.CANCELLED);
         task.setCancelledBy(callerId);
         task.setCancellationReason(request.reason());
         careTaskRepository.save(task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
+        if (hadGoneOverdue) publishTaskCancelled(task, callerId);
         return toResponse(task);
     }
 

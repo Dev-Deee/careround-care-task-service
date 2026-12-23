@@ -110,6 +110,7 @@ high"). Nothing forces it. `MEDICATION_OVERDUE` does not depend on priority.
 | `MEDICATION_OVERDUE` | the task is medication | `medication-overdue-{taskId}` | `taskPublicId, patientId, wardId (nullable), prescribedBy, priority (level), deadline, occurredAt` |
 | `TASK_OVERDUE` | not medication and `priorityLevel = HIGH` | `task-overdue-{taskId}` | `taskPublicId, patientId, wardId, type (task type name), priority, deadline, occurredAt` |
 | `TASK_COMPLETED` | a task that had gone `OVERDUE` (medication or not) completes; never for a task completed on time | `task-completed-{taskId}` | `taskPublicId, patientId, wardId (nullable), completedBy, occurredAt` (= `completedAt`) |
+| `TASK_CANCELLED` | a task that had gone `OVERDUE` is cancelled or retracted by a person; never for a task cancelled on time, nor by a discharge (`PATIENT_DISCHARGED` covers that) | `task-cancelled-{taskId}` | `taskPublicId, patientId, wardId (nullable), cancelledBy, occurredAt` |
 | — | anything else | — | none: passive dashboard flag only (FR-2.7) |
 | `MEDICATION_ADMINISTERED` (existing) | a medication task completes | `medication-administered-{taskId}` | unchanged, plus `wardId` and `occurredAt` (= `completedAt`) |
 
