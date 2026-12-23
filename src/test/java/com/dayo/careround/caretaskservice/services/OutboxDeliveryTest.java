@@ -68,28 +68,58 @@ class OutboxDeliveryTest {
         assertThat(e.getStatus()).isEqualTo(OutboxStatus.SENT);
     }
 
+    private void kafkaDown() {
+        when(kafka.send(any(), any(), any())).thenAnswer(i -> failed(new TimeoutException("no broker")));
+        when(kafka.send(any(), any())).thenAnswer(i -> failed(new TimeoutException("no broker")));
+    }
+
     @Test
-    void anOutageOfAnyLengthKeepsTheEventPendingWithACappedBackoff() {
+    void anOutageOfAnyLengthKeepsTheEventPendingAndFirstInLine() {
         OutboxEvent e = row("a");
+        Instant due = e.getNextRetryAt();
         pending(e);
-        when(kafka.send("T", "a", "{}")).thenAnswer(i -> failed(new TimeoutException("no broker")));
+        kafkaDown();
         for (int i = 0; i < 9; i++) publisher.processPendingEvents(); // the circuit opens at 10
 
         assertThat(e.getStatus()).isEqualTo(OutboxStatus.PENDING);
         assertThat(e.getAttempts()).isEqualTo(9);
-        assertThat(Duration.between(Instant.now(), e.getNextRetryAt())).isLessThanOrEqualTo(Duration.ofSeconds(60));
+        assertThat(e.getNextRetryAt()).isEqualTo(due);
     }
 
     @Test
     void theBatchStopsAtTheFirstUnreachableBrokerAndLosesNothing() {
         OutboxEvent a = row("a"), b = row("b");
         pending(a, b);
-        when(kafka.send(any(), any(), any())).thenAnswer(i -> failed(new TimeoutException("no broker")));
+        kafkaDown();
         publisher.processPendingEvents();
 
         verify(kafka, times(1)).send(any(), any(), any());
         assertThat(List.of(a.getStatus(), b.getStatus())).containsOnly(OutboxStatus.PENDING);
         assertThat(b.getAttempts()).isZero();
+    }
+
+    @Test
+    void oneTopicThatFailsHoldsUpOnlyItsOwnEvents() {
+        OutboxEvent a = row("a"), b = row("b"), other = row("other");
+        other.setEventType("OTHER");
+        pending(a, b, other);
+        when(kafka.send(eq("T"), any(), any())).thenAnswer(i -> failed(new TimeoutException("Topic T not present in metadata")));
+        when(kafka.send("OTHER", "other", "{}")).thenReturn(CompletableFuture.completedFuture(null));
+        when(kafka.send("health-check", "ping")).thenReturn(CompletableFuture.completedFuture(null));
+        for (int i = 0; i < 20; i++) publisher.processPendingEvents();
+
+        assertThat(other.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(b.getAttempts()).isZero(); // skipped, not tried one by one
+        assertThat(a.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(Duration.between(Instant.now(), a.getNextRetryAt())).isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60));
+    }
+
+    @Test
+    void eventsAreReadInTheOrderTheyWereWritten() {
+        pending();
+        publisher.processPendingEvents();
+        verify(rows).findByStatusAndNextRetryAtLessThanEqual(any(), any(),
+                argThat(p -> p.getSort().equals(org.springframework.data.domain.Sort.by("nextRetryAt", "createdAt"))));
     }
 
     @Test

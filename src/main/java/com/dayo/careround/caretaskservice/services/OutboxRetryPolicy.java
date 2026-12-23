@@ -17,7 +17,13 @@ public class OutboxRetryPolicy {
         event.setStatus(OutboxStatus.SENT);
     }
 
-    // Kafka could not be reached: kept PENDING however long that lasts, so an outage never strands an event.
+    // Kafka is down: the event stays PENDING and due, however long that lasts.
+    public void recordOutage(OutboxEvent event) {
+        event.setAttempts(event.getAttempts() + 1);
+        event.setLastAttemptAt(Instant.now());
+    }
+
+    // Only this event's topic fails: retried for as long as that lasts, at most a minute apart.
     public void recordFailure(OutboxEvent event) {
         event.setAttempts(event.getAttempts() + 1);
         event.setLastAttemptAt(Instant.now());
