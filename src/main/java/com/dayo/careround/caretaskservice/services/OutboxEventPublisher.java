@@ -39,17 +39,20 @@ public class OutboxEventPublisher {
                 );
 
         for (OutboxEvent event : pending) {
-            boolean success = kafkaEventSender.send(event.getEventType(), event.getIdempotencyKey(), event.getPayload());
+            KafkaEventSender.Result result = kafkaEventSender.send(event.getEventType(), event.getIdempotencyKey(), event.getPayload());
 
-            if (success) {
+            if (result == KafkaEventSender.Result.SENT) {
                 retryPolicy.recordSuccess(event);
                 circuitBreaker.recordSuccess();
+            } else if (result == KafkaEventSender.Result.REJECTED) {
+                retryPolicy.recordRejected(event); // the broker answered: the event is at fault, not Kafka
             } else {
                 retryPolicy.recordFailure(event);
                 circuitBreaker.recordFailure();
             }
 
             outboxEventRepository.save(event);
+            if (result == KafkaEventSender.Result.UNAVAILABLE) return; // the rest would only wait for the same broker
         }
     }
 
