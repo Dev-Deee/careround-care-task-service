@@ -128,8 +128,16 @@ deadline queue after commit; a timer that fires anyway finds the task CANCELLED 
 row-locked in id order; a redelivery finds nothing to cancel. Failures are retried 1/2/4/8 s, then go to
 `PATIENT_DISCHARGED-dlt`; an event without a valid `patientPublicId` goes there at once.
 
-`complete()` takes the same row lock, so a completion racing the cancellation never overwrites it: the second one
-to commit sees the first's result (a completion after the cancellation is refused with 409).
+Every task status change (start, complete, cancel, refuse, retract) takes the same row lock, so a change racing the
+cancellation never overwrites it: the second one to commit sees the first's result (409 after the cancellation).
+
+**No new work for a discharged patient (Phase 10d).** Creating a task or a care plan asks patient-service first
+(discharged → 409, unreachable → 503). Then it takes a Postgres lock for the patient
+(`pg_advisory_xact_lock`), checks `discharged_patients` again and only then saves. The discharge handler takes the same
+lock, records the patient in `discharged_patients`, deactivates the plans and cancels the tasks, all in one transaction. So
+whichever comes first, no task stays open. The care-plan job does the same with one transaction per plan; a plan that fails
+is logged and the others still run. Lock order: patient, care plans, tasks; never held during a gRPC call. If readmission
+is ever added it must delete the patient's row.
 
 ## Errors
 

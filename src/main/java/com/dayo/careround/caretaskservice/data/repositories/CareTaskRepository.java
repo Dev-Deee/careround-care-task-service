@@ -36,7 +36,9 @@ public interface CareTaskRepository extends JpaRepository<CareTask, UUID>, JpaSp
     List<CareTask> findByAssignedNurseIdAndStatus(UUID assignedNurseId, CareTaskStatus status);
     List<CareTask> findByPatientIdAndStatusIn(UUID patientId, List<CareTaskStatus> statuses);
     List<CareTask> findByStatusAndDeadlineBefore(CareTaskStatus status, Instant now);
-    List<CareTask> findByCarePlanIdOrderByDeadlineDesc(UUID carePlanId);
+    // When the plan's latest task is due; empty when it has none yet.
+    @Query("select max(t.deadline) from CareTask t where t.carePlanId = :carePlanId")
+    Optional<Instant> findLatestDeadline(@Param("carePlanId") UUID carePlanId);
 
     @Query("select t.status, count(t) from CareTask t where t.wardId = :wardId and t.deadline >= :from"
             + " and t.deadline < :to and t.status <> com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus.RETRACTED"

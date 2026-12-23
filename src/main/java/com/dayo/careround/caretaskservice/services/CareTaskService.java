@@ -47,6 +47,7 @@ public class CareTaskService {
     private final ObjectMapper objectMapper;
     private final MedicationRule medicationRule;
     private final OverdueScheduler overdueScheduler;
+    private final PatientGate patientGate;
 
     @Transactional
     public CareTaskResponse create(UUID createdBy, String creatorRole, CreateCareTaskRequest request) {
@@ -91,6 +92,8 @@ public class CareTaskService {
         task.setCreatedBy(createdBy);
         task.setUndoWindowExpiresAt(Instant.now().plus(UNDO_WINDOW));
 
+        // Last step before the write: whichever of this and the patient's discharge gets the lock first, no task stays open.
+        patientGate.lockForNewWork(request.patientId());
         careTaskRepository.save(task);
         overdueScheduler.scheduleAfterCommit(task.getPublicId(), task.getDeadline());
         return toResponse(task);
@@ -102,7 +105,7 @@ public class CareTaskService {
      */
     @Transactional
     public void retract(UUID publicId, UUID callerId) {
-        CareTask task = findOrThrow(publicId);
+        CareTask task = lockOrThrow(publicId);
 
         if (!task.getCreatedBy().equals(callerId)) {
             throw new InvalidTaskStateException("Only the creating staff member may retract this task");
@@ -123,7 +126,7 @@ public class CareTaskService {
      */
     @Transactional
     public CareTaskResponse claimOrStart(UUID publicId, UUID nurseId) {
-        CareTask task = findOrThrow(publicId);
+        CareTask task = lockOrThrow(publicId);
 
         // An OVERDUE task can still be claimed and worked (care must still be delivered); it stays OVERDUE.
         if (task.getStatus() != CareTaskStatus.PENDING && task.getStatus() != CareTaskStatus.OVERDUE) {
@@ -147,8 +150,7 @@ public class CareTaskService {
     public CareTaskResponse complete(UUID publicId, UUID nurseId) {
         // Row lock, as the discharge cancellation and the overdue timer take: a completion racing a cancellation
         // either completes first or then sees CANCELLED and is refused; it never overwrites the cancellation.
-        CareTask task = careTaskRepository.findForUpdateByPublicId(publicId)
-                .orElseThrow(() -> new CareTaskNotFoundException("No care task with that public id"));
+        CareTask task = lockOrThrow(publicId);
 
         // OVERDUE completes too (late care is still recorded, and medication still publishes MEDICATION_ADMINISTERED).
         if (task.getStatus() != CareTaskStatus.IN_PROGRESS && task.getStatus() != CareTaskStatus.OVERDUE) {
@@ -222,7 +224,7 @@ public class CareTaskService {
 
     @Transactional
     public CareTaskResponse cancel(UUID publicId, UUID callerId, CancelCareTaskRequest request) {
-        CareTask task = findOrThrow(publicId);
+        CareTask task = lockOrThrow(publicId);
 
         boolean isCreatorOrAssigned = callerId.equals(task.getCreatedBy())
                 || callerId.equals(task.getAssignedNurseId());
@@ -247,7 +249,7 @@ public class CareTaskService {
      */
     @Transactional
     public CareTaskResponse refuse(UUID publicId, UUID nurseId, RefuseCareTaskRequest request) {
-        CareTask task = findOrThrow(publicId);
+        CareTask task = lockOrThrow(publicId);
 
         if (task.getOrigin() != CareTaskOrigin.DOCTOR_ORDER) {
             throw new InvalidRefusalException("Only a DOCTOR_ORDER task can be refused — cancel it instead");
@@ -275,6 +277,12 @@ public class CareTaskService {
     @Transactional
     public CareTaskResponse getByPublicId(UUID publicId) {
         return toResponse(findOrThrow(publicId));
+    }
+
+    // Every status change starts here. It locks one task row only, and reads it only then.
+    private CareTask lockOrThrow(UUID publicId) {
+        return careTaskRepository.findForUpdateByPublicId(publicId)
+                .orElseThrow(() -> new CareTaskNotFoundException("No care task with that public id"));
     }
 
     private CareTask findOrThrow(UUID publicId) {

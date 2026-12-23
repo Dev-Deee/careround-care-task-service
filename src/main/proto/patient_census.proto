@@ -38,5 +38,6 @@ message PatientExistsRequest {
 
 message PatientExistsResponse {
   bool exists = 1;
-  string ward_id = 2;
+  string ward_id = 2; // empty when the patient does not exist or is discharged
+  string status = 3;  // ADMITTED | DISCHARGED | TRANSFERRED; empty when the patient does not exist
 }
