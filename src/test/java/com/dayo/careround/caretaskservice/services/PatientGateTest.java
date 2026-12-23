@@ -7,8 +7,10 @@ import com.dayo.careround.caretaskservice.data.models.TaskTypeDefinition;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskOrigin;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import com.dayo.careround.caretaskservice.data.repositories.*;
+import com.dayo.careround.caretaskservice.dto.request.CancelCareTaskRequest;
 import com.dayo.careround.caretaskservice.dto.request.CreateCarePlanRequest;
 import com.dayo.careround.caretaskservice.dto.request.CreateCareTaskRequest;
+import com.dayo.careround.caretaskservice.dto.request.RefuseCareTaskRequest;
 import com.dayo.careround.caretaskservice.exception.DownstreamServiceUnavailableException;
 import com.dayo.careround.caretaskservice.exception.InvalidTaskStateException;
 import com.dayo.careround.caretaskservice.exception.PatientDischargedException;
@@ -200,5 +202,23 @@ class PatientGateTest {
 
         verify(tasks, never()).findByPublicId(any());
         verify(tasks, never()).save(any());
+    }
+
+    @Test
+    void refuseCancelAndRetractReadTheTaskOnlyUnderItsLock() {
+        CareTask t = new CareTask();
+        t.setOrigin(CareTaskOrigin.DOCTOR_ORDER);
+        t.setStatus(CareTaskStatus.CANCELLED);
+        t.setCreatedBy(nurse);
+        t.setAssignedNurseId(nurse);
+        t.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
+        when(tasks.findForUpdateByPublicId(t.getPublicId())).thenReturn(Optional.of(t));
+
+        assertThatThrownBy(() -> taskService.refuse(t.getPublicId(), nurse, new RefuseCareTaskRequest("unsafe"))).isInstanceOf(InvalidTaskStateException.class);
+        assertThatThrownBy(() -> taskService.cancel(t.getPublicId(), nurse, new CancelCareTaskRequest("no longer needed"))).isInstanceOf(InvalidTaskStateException.class);
+        taskService.retract(t.getPublicId(), nurse);
+
+        verify(tasks, times(3)).findForUpdateByPublicId(t.getPublicId());
+        verify(tasks, never()).findByPublicId(any());
     }
 }

@@ -27,4 +27,21 @@ class RepositoryQueriesTest {
             }
         }
     }
+
+    @Test
+    void theLockingQueriesLock() throws Exception {
+        for (var m : java.util.stream.Stream.of(CareTaskRepository.class, CarePlanRepository.class)
+                .flatMap(c -> java.util.Arrays.stream(c.getDeclaredMethods()))
+                .filter(m -> m.getName().startsWith("lock") || m.getName().startsWith("findForUpdate")).toList()) {
+            org.junit.jupiter.api.Assertions.assertEquals(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE,
+                    m.getAnnotation(org.springframework.data.jpa.repository.Lock.class).value(), m.getName());
+        }
+        String patientLock = DischargedPatientRepository.class.getMethod("lockPatient", java.util.UUID.class)
+                .getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+        org.junit.jupiter.api.Assertions.assertTrue(patientLock.contains("pg_advisory_xact_lock"));
+        for (String method : new String[]{"generateIfDue"}) {
+            org.junit.jupiter.api.Assertions.assertTrue(com.dayo.careround.caretaskservice.services.CarePlanTaskGenerator.class
+                    .getMethod(method, java.util.UUID.class).isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class));
+        }
+    }
 }
