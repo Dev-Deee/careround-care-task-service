@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import java.time.Instant;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
@@ -34,6 +35,7 @@ public class DischargeTaskCanceller {
     private final CarePlanRepository carePlanRepository;
     private final OverdueScheduler overdueScheduler;
     private final PatientGate patientGate;
+    private final PatientAccess access;
 
     public record Result(int plansDeactivated, int tasksCancelled) {}
 
@@ -50,6 +52,7 @@ public class DischargeTaskCanceller {
         for (CarePlan plan : plans) {
             plan.setActive(false);
             carePlanRepository.save(plan);
+            access.wrote("DEACTIVATE", "CARE_PLAN", plan.getPublicId(), patientId);
             log.info("AUDIT care plan {} deactivated by SYSTEM: {}", plan.getPublicId(), REASON);
         }
         return plans.size();
@@ -63,6 +66,7 @@ public class DischargeTaskCanceller {
             task.setCancelledBy(SYSTEM_ACTOR);
             task.setCancellationReason(REASON);
             careTaskRepository.save(task);
+            access.wrote("CANCEL", "CARE_TASK", task.getPublicId(), patientId);
             overdueScheduler.removeAfterCommit(task.getPublicId());
             log.info("AUDIT task {} cancelled by SYSTEM: {} (was {})", task.getPublicId(), REASON, was);
         }

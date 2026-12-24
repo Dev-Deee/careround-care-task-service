@@ -38,7 +38,7 @@ class OverdueProcessorTest {
     private final MedicationDetailsRepository details = mock(MedicationDetailsRepository.class);
     private final ObjectMapper json = new ObjectMapper();
     private final OverdueProcessor processor = new OverdueProcessor(tasks, outbox, new MedicationRule(details), json,
-            Clock.fixed(NOW, ZoneOffset.UTC), 24);
+            Clock.fixed(NOW, ZoneOffset.UTC), mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class), 24);
 
     private CareTask task(CareTaskStatus status, CareTaskOrigin origin, int priority, Duration late) {
         CareTask t = new CareTask();

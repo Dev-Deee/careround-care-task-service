@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.CarePlan;
 import com.dayo.careround.caretaskservice.data.models.CareProtocol;
 import com.dayo.careround.caretaskservice.data.repositories.CarePlanRepository;
@@ -28,6 +29,7 @@ public class CarePlanService {
     private final CarePlanRepository carePlanRepository;
     private final CareProtocolRepository careProtocolRepository;
     private final PatientLookupClient patientLookupClient;
+    private final PatientAccess access;
 
     @Transactional
     public CarePlanResponse create(UUID createdBy, String creatorRole, CreateCarePlanRequest request) {
@@ -55,6 +57,7 @@ public class CarePlanService {
         plan.setCreatedBy(createdBy);
 
         carePlanRepository.save(plan);
+        access.wrote("CREATE", "CARE_PLAN", plan.getPublicId(), plan.getPatientId());
         generator.generate(plan, wardId);
 
         return toResponse(plan);
@@ -80,7 +83,14 @@ public class CarePlanService {
                 .orElseThrow(() -> new CarePlanNotFoundException("No care plan with that public id"));
         plan.setActive(false);
         carePlanRepository.save(plan);
+        access.wrote("DEACTIVATE", "CARE_PLAN", publicId, plan.getPatientId());
         return toResponse(plan);
+    }
+
+    // Whose plan it is, before it is opened. 404 for an unknown plan.
+    public UUID patientOf(UUID publicId) {
+        return carePlanRepository.findPatientIdByPublicId(publicId)
+                .orElseThrow(() -> new CarePlanNotFoundException("No care plan with that public id"));
     }
 
     @Transactional

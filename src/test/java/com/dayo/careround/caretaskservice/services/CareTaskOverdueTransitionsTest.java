@@ -32,7 +32,7 @@ class CareTaskOverdueTransitionsTest {
     private final MedicationDetailsRepository details = mock(MedicationDetailsRepository.class);
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
     private final CareTaskService service = new CareTaskService(tasks, mock(TaskTypeDefinitionRepository.class), outbox,
-            mock(CarePlanRepository.class), mock(PatientLookupClient.class), new ObjectMapper(), new MedicationRule(details), scheduler, mock(PatientGate.class));
+            mock(CarePlanRepository.class), mock(PatientLookupClient.class), new ObjectMapper(), new MedicationRule(details), scheduler, mock(PatientGate.class), mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
 
     private CareTask overdue(UUID assignee) {
         CareTask t = new CareTask();

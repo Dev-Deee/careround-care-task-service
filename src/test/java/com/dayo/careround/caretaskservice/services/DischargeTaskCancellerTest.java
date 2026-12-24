@@ -24,7 +24,7 @@ class DischargeTaskCancellerTest {
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
     private final CarePlanRepository plans = mock(CarePlanRepository.class);
     private final PatientGate gate = mock(PatientGate.class);
-    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, plans, scheduler, gate);
+    private final DischargeTaskCanceller canceller = new DischargeTaskCanceller(tasks, plans, scheduler, gate, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
     private final UUID patient = UUID.randomUUID();
 
     private CareTask task(CareTaskStatus status) {

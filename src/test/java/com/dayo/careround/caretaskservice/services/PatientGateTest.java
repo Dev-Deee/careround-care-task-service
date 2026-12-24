@@ -41,10 +41,10 @@ class PatientGateTest {
     private final TaskTypeDefinitionRepository types = mock(TaskTypeDefinitionRepository.class);
     private final PatientLookupClient patients = mock(PatientLookupClient.class);
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
-    private final CarePlanTaskGenerator generator = new CarePlanTaskGenerator(plans, tasks, patients, gate, scheduler);
-    private final CarePlanService planService = new CarePlanService(generator, gate, plans, protocols, patients);
+    private final CarePlanTaskGenerator generator = new CarePlanTaskGenerator(plans, tasks, patients, gate, scheduler, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
+    private final CarePlanService planService = new CarePlanService(generator, gate, plans, protocols, patients, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
     private final CareTaskService taskService = new CareTaskService(tasks, types, mock(OutboxEventRepository.class), plans, patients,
-            new ObjectMapper(), new MedicationRule(mock(MedicationDetailsRepository.class)), scheduler, gate);
+            new ObjectMapper(), new MedicationRule(mock(MedicationDetailsRepository.class)), scheduler, gate, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
     private final UUID patient = UUID.randomUUID(), nurse = UUID.randomUUID(), ward = UUID.randomUUID();
     private final TaskTypeDefinition type = new TaskTypeDefinition();
     private final CareProtocol protocol = new CareProtocol();
