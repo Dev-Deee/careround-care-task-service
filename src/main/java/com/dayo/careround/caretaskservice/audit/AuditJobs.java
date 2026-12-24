@@ -28,7 +28,7 @@ public class AuditJobs {
     public void verify() {
         run("verification", () -> {
             AuditVerification result = verifier.verify();
-            if (result.intact()) log.info("AUDIT the chain is intact: {} entries, {} checkpoints", result.entriesChecked(), result.checkpointsChecked());
+            if (result.intact() && result.problem() == null) log.info("AUDIT the chain is intact: {} entries, {} checkpoints", result.entriesChecked(), result.checkpointsChecked());
         });
     }
 

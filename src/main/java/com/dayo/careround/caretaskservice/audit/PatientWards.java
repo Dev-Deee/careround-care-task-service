@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import java.util.Map;
 import com.dayo.careround.patientservice.grpc.PatientCensusServiceGrpc;
 import com.dayo.careround.patientservice.grpc.PatientExistsRequest;
 import com.dayo.careround.patientservice.grpc.PatientExistsResponse;
@@ -23,6 +24,16 @@ public class PatientWards {
     // Short: when patient-service hangs, every request waits this long before it goes on as "ward unknown".
     @Value("${app.audit.ward-lookup-ms:2000}")
     private long deadlineMs;
+
+    /** Looks up the wards still missing. After one without an answer the rest stay unknown: nobody waits two seconds per patient. */
+    public void complete(Map<UUID, UUID> wards) {
+        for (var entry : wards.entrySet()) {
+            if (entry.getValue() != null) continue;
+            UUID ward = wardOf(entry.getKey());
+            if (ward == null) return;
+            entry.setValue(ward);
+        }
+    }
 
     /** Null when it cannot be found out. Care does not wait for the audit: the access is then allowed, and flagged. */
     public UUID wardOf(UUID patientId) {

@@ -115,7 +115,7 @@ public class PatientAccess {
     private Access access(UUID ward, String reason) {
         CareRoundPrincipal who = principal();
         WardCheck check = who == null ? WardCheck.SYSTEM : ward == null ? WardCheck.WARD_UNKNOWN
-                : ward.equals(who.assignedWardId()) ? WardCheck.IN_WARD : WardCheck.OUT_OF_WARD; // admins have no ward
+                : !"ADMIN".equals(who.role()) && ward.equals(who.assignedWardId()) ? WardCheck.IN_WARD : WardCheck.OUT_OF_WARD; // an admin has no ward, whatever the token says
         return new Access(ward, check, check.flagged() ? reason : null);
     }
 

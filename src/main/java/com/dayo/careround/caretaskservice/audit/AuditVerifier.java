@@ -46,7 +46,10 @@ public class AuditVerifier {
         }
         Map.Entry<Long, String> beyond = expected == null ? null : expected.higherEntry(seq);
         if (beyond != null) return broken(seq, known, seq + 1, "the newest entries are gone: a checkpoint names entry " + expected.lastKey());
-        return new AuditVerification(true, seq, known, null, null);
+        // Without checkpoints nobody can tell whether the newest entries are gone or all of it was written again.
+        String unsure = seq > 0 && (known == null || known == 0) ? "not compared: no checkpoints could be read" : null;
+        if (unsure != null) log.warn("AUDIT the chain is consistent, but it was {}", unsure);
+        return new AuditVerification(true, seq, known, null, unsure);
     }
 
     private static AuditVerification broken(long checked, Integer checkpoints, long seq, String problem) {

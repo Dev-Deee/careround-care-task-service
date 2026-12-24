@@ -92,7 +92,7 @@ class AuditChainTest {
     @Test
     void withoutKafkaTheChainItselfIsStillChecked() {
         when(checkpoints.all()).thenThrow(new IllegalStateException("no broker"));
-        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, null, null, null));
+        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, null, null, "not compared: no checkpoints could be read"));
         table.get(1).setReason("something else");
         assertThat(verifier.verify().firstMismatchSeq()).isEqualTo(2L);
     }

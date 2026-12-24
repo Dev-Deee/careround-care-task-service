@@ -38,8 +38,7 @@ public class AuditCheckpoints {
     private final KafkaAdmin admin;
     private final ConsumerFactory<?, ?> consumers;
     private final String service;
-    private long published; // only the audit thread uses these two
-    private boolean topicReady;
+    private long published; // only the audit thread uses it
 
     public AuditCheckpoints(AuditEntryRepository entries, KafkaEventSender sender, KafkaAdmin admin, ConsumerFactory<?, ?> consumers,
                             @Value("${spring.application.name}") String service) {
@@ -73,10 +72,7 @@ public class AuditCheckpoints {
     public void publish() {
         AuditEntry head = entries.findTopByOrderBySeqDesc().orElse(null);
         if (head == null || head.getSeq() == published) return;
-        if (!topicReady) {
-            keepForEver();
-            topicReady = true;
-        }
+        keepForEver(); // every time: a topic deleted meanwhile would come back with a time limit
         String payload = "{\"schemaVersion\":1,\"service\":\"%s\",\"seq\":%d,\"entryHash\":\"%s\",\"timestamp\":\"%s\"}"
                 .formatted(service, head.getSeq(), head.getEntryHash(), head.getTimestamp());
         if (sender.send(TOPIC, service + ":" + head.getSeq() + ":" + head.getEntryHash(), payload) == KafkaEventSender.Result.SENT) {
@@ -91,7 +87,7 @@ public class AuditCheckpoints {
         Properties reading = new Properties();
         reading.setProperty("allow.auto.create.topics", "false"); // Kafka would create it with a time limit
         reading.setProperty("auto.offset.reset", "earliest");
-        // No group: nothing is committed and no listener is disturbed.
+        reading.setProperty("enable.auto.commit", "false"); // it reads on its own: no listener is disturbed
         try (Consumer<String, String> consumer = (Consumer<String, String>) consumers.createConsumer(null, "audit-verify", null, reading)) {
             if (consumer.partitionsFor(TOPIC, PATIENCE).isEmpty()) return found;
             TopicPartition partition = new TopicPartition(TOPIC, 0);

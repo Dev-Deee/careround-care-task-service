@@ -1,5 +1,12 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Answers.RETURNS_DEFAULTS;
+import static org.mockito.Mockito.mock;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -42,6 +49,54 @@ class EveryEndpointIsAuditedTest {
             "CareProtocolController.getAll",
             "TaskTypeDefinitionController.create",
             "TaskTypeDefinitionController.getAll");
+
+    // These ask inside the service, where the patient is known; tested there.
+    private static final Set<String> IN_THE_SERVICE = Set.of(
+);
+
+    /** Called with made-up arguments and nothing behind it, every other audited endpoint asks PatientAccess before anything else can happen. */
+    @Test
+    void everyAuditedEndpointAsksForAccess() throws Exception {
+        for (String name : AUDITED) {
+            if (IN_THE_SERVICE.contains(name)) continue;
+            Class<?> controller = Class.forName("com.dayo.careround.caretaskservice.controllers." + name.substring(0, name.indexOf('.')));
+            Method method = Arrays.stream(controller.getDeclaredMethods()).filter(m -> name.endsWith("." + m.getName())
+                    && AnnotatedElementUtils.hasAnnotation(m, RequestMapping.class)).findFirst().orElseThrow();
+            boolean[] asked = {false};
+            var parameters = controller.getConstructors()[0].getParameterTypes();
+            Object[] parts = Arrays.stream(parameters).map(type -> mock(type, call -> {
+                String what = call.getMethod().getDeclaringClass().getSimpleName() + "." + call.getMethod().getName();
+                if (what.matches("PatientAccess[.](open|openWard|readWard|openWithoutReason)|RoundAccess[.](open|read)")) {
+                    asked[0] = true;
+                    throw new Asked();
+                }
+                if (call.getMethod().getReturnType() == boolean.class) return true; // in charge
+                if (call.getMethod().getReturnType() == Map.class) return Map.of(UUID.randomUUID(), UUID.randomUUID());
+                return RETURNS_DEFAULTS.answer(call);
+            })).toArray();
+            Object[] arguments = Arrays.stream(method.getParameterTypes())
+                    .map(type -> type == List.class ? null : madeUp(type)).toArray(); // ids= excludes the other filters
+            assertThatThrownBy(() -> method.invoke(controller.getConstructors()[0].newInstance(parts), arguments)).as(name).hasRootCauseInstanceOf(Asked.class);
+            assertThat(asked[0]).as(name).isTrue();
+        }
+    }
+
+    private static class Asked extends RuntimeException {}
+
+    private static Object madeUp(Class<?> type) {
+        if (type == UUID.class) return UUID.randomUUID();
+        if (type == String.class) return "NURSE";
+        if (type == boolean.class) return false;
+        if (type == int.class) return 1;
+        if (List.class.isAssignableFrom(type)) return List.of(UUID.randomUUID());
+        if (!type.isRecord()) return null;
+        try {
+            var kinds = Arrays.stream(type.getRecordComponents()).map(c -> c.getType()).toArray(Class[]::new);
+            return type.getDeclaredConstructor(kinds).newInstance(Arrays.stream(kinds).map(EveryEndpointIsAuditedTest::madeUp).toArray());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @Test
     void everyEndpointIsInOneOfTheLists() throws Exception {

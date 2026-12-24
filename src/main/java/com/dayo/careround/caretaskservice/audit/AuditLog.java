@@ -1,5 +1,7 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import org.springframework.dao.DataAccessException;
+import org.springframework.orm.jpa.vendor.HibernateJpaDialect;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,7 +45,12 @@ public class AuditLog {
 
     private void append(List<AuditEntry> entries) {
         // The change itself first: Hibernate would otherwise take its row locks after the audit lock.
-        entityManager.flush();
+        try {
+            entityManager.flush();
+        } catch (RuntimeException e) { // as a repository would report it: a broken unique rule is a 409, not a 500
+            DataAccessException known = new HibernateJpaDialect().translateExceptionIfPossible(e);
+            throw known == null ? e : known;
+        }
         jdbc.query("select pg_advisory_xact_lock(?)", rs -> { }, LOCK);
         // A statement of its own, after the lock: it sees what the previous holder committed.
         AuditEntry last = jdbc.query("select seq, entry_hash from audit_log_entries order by seq desc limit 1", rs -> {

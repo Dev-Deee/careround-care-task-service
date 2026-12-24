@@ -93,7 +93,8 @@ public class CareTaskController {
         if (patientId == null && wardId == null) { // a nurse's tasks, possibly of several wards
             Map<UUID, UUID> patients = new LinkedHashMap<>();
             found.items().forEach(t -> patients.put(t.patientId(), t.wardId()));
-            // One's own list is never held back: claiming the task already took a reason. It is flagged all the same.
+            wards.complete(patients); // a task made while patient-service was away has no ward
+            // One's own list is never held back, or a nurse could miss a task somebody gave them. It is flagged all the same.
             patients.forEach(principal.userId().equals(nurse) ? access::openWithoutReason : access::open);
             patients.keySet().forEach(p -> access.read("CARE_TASK", null, p));
         }

@@ -96,6 +96,8 @@ class PatientAccessTest {
     void anAdminBelongsToNoWard() {
         signIn("ADMIN", null);
         assertThatThrownBy(() -> access.open(patient, home)).isInstanceOf(ReasonRequiredException.class);
+        signIn("ADMIN", home); // a ward in the token changes nothing
+        assertThatThrownBy(() -> access.open(patient, home)).isInstanceOf(ReasonRequiredException.class);
     }
 
     @Test

@@ -70,7 +70,7 @@ UPDATE care_tasks t SET ward_id = x.ward_id FROM tmp_patient_wards x
   Admins have no ward, so they always need one. `app.break-glass.require-reason=false` only stops asking; flagging stays.
 - A discharged patient is judged by the ward they left. If the ward cannot be found out, the access goes on and is flagged as
   "ward unknown".
-- A nurse's own list (`mine=true`) never needs a reason: claiming a task of another ward already took one. It is flagged all the same. Ward
+- A nurse's own list (`mine=true`) never needs a reason, so that nobody misses a task they were given; working on it does. It is flagged all the same. Ward
   statistics open no patient and are not audited.
 - **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change. Reads inside the own ward
   leave one entry per person, ward and kind of data every 15 minutes; every read outside it leaves its own.
