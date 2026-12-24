@@ -157,18 +157,25 @@ plain environment variables work too.
 
 | Variable | Purpose |
 |---|---|
-| `DB_USERNAME` | Postgres user (root docker-compose: careround-postgres) |
+| `DB_USERNAME` | Postgres user (infra of careround-api-gateway: careround-postgres) |
 | `DB_PASSWORD` | Postgres password |
 | `JWT_PUBLIC_KEY` | RSA public key used to verify access tokens; same value in every service. PEM on one line, `|` for newlines |
-| `KAFKA_BOOTSTRAP_SERVERS` | Kafka (root docker-compose: careround-kafka) |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka (infra of careround-api-gateway: careround-kafka) |
 | `CARE_TASK_GRPC_BIND_ADDRESS` | address the gRPC server (9094) listens on; default `127.0.0.1`, this machine only. The calls carry no login: never publish the port |
 
 ## Run
 
-Needs the root `docker-compose.yml` stack (Postgres, Kafka, Redis) and a `.env`.
+Needs the infrastructure of careround-api-gateway (`infra/bootstrap.sh`: Postgres, Kafka, Redis) and a `.env`.
 
 ```bash
-./mvnw clean package -DskipTests && java -jar target/careround-care-task-service-0.0.1-SNAPSHOT.jar
+./mvnw clean package -DskipTests && java -XX:+ExitOnOutOfMemoryError -jar target/careround-care-task-service-0.0.1-SNAPSHOT.jar
 ```
+
+The whole system in containers: `careround-api-gateway/infra/up.sh`. After an `OutOfMemoryError` the service exits; its container is then started again.
+
+**Database schema.** Flyway owns it (`src/main/resources/db/migration`); Hibernate only checks that it fits and the service does not start if it does not.
+Change it with a new `V<n>__<what>.sql`, never by editing one that has run. A database from before Flyway is taken over as version 1 at the first start.
+If the service runs as a user who may not alter tables, set `DB_MIGRATION_USERNAME` and `DB_MIGRATION_PASSWORD` to the owner.
+
 
 Clients reach the REST API through the gateway on `http://localhost:8080`; the service port also works directly.
