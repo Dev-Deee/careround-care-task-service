@@ -72,11 +72,17 @@ UPDATE care_tasks t SET ward_id = x.ward_id FROM tmp_patient_wards x
   "ward unknown".
 - A nurse's own list (`mine=true`) never needs a reason, so that nobody misses a task they were given; working on it does. It is flagged all the same. Ward
   statistics open no patient and are not audited.
-- **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change. Reads inside the own ward
+- **Every change** leaves an entry in `audit_log_entries`, in the same transaction: no entry, no change, **except for work of the system itself** (next point). Reads inside the own ward
   leave one entry per person, ward and kind of data every 15 minutes; every read outside it leaves its own.
+- **Work of the system wins over the audit log**: marking tasks overdue (and so their alerts), cancelling tasks and stopping care plans after a
+  discharge, and creating the next task of a care plan go ahead even if the entry cannot be written or the log does not answer. The missed entry is
+  kept in `audit_missed_entries`, logged at ERROR (`AUDIT a change that must not wait went ahead WITHOUT its entry`) and listed for admins at
+  `GET /api/v1/care-tasks/audit/missed`. Every 30 s the service tries to add it to the chain, marked `late` with `occurredAt` = when it really
+  happened. If it cannot be kept either, that ERROR line is the only record. Until it is added, nothing protects it from being changed in the
+  database. What a person does is still refused without its entry.
 - Entries are chained by SHA-256 and numbered without gaps. The chain is checked every night (`app.audit.verify-cron`); its newest entry goes to
   the Kafka topic `audit.checkpoints` (kept for ever) every 5 minutes. A break is logged at ERROR with `AUDIT the chain is broken`.
-- Admins: `GET /api/v1/care-tasks/audit?flagged=true&patientId&actorId&from&to&page&size` and `GET /api/v1/care-tasks/audit/verify`.
+- Admins: `GET /api/v1/care-tasks/audit?flagged=true&patientId&actorId&from&to&page&size` and `GET /api/v1/care-tasks/audit/verify` (`missedWaiting` = entries still to be added).
 - Entries hold ids only: no names, note text, phone numbers or codes.
 - The database user the service uses should only be able to add rows to that table: see the SQL handed over with this phase.
 

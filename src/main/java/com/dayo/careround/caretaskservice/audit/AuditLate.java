@@ -31,7 +31,7 @@ public class AuditLate {
             Integer added = transactionTemplate.execute(tx -> addBatch());
             log.warn("AUDIT {} missed entries added late, {} still wait", added, waiting - added);
         } catch (RuntimeException e) {
-            log.error("AUDIT {} entries of emergencies still wait to be added: {}", waiting, AuditLog.cause(e));
+            log.error("AUDIT {} entries still wait to be added: {}", waiting, AuditLog.cause(e));
         }
     }
 

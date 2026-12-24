@@ -175,6 +175,22 @@ class PatientAccessTest {
     }
 
     @Test
+    void workOfTheSystemGoesAheadWithoutItsEntryButNeverThatOfAPerson() {
+        access.wroteWard("COMPLETE", "ROUND", null, home);
+        access.wrote("UPDATE", "THING", null, patient); // a request that forgot to open the patient
+        access.open(patient, null); // the ward could not be found out
+        access.wrote("UPDATE", "THING", null, patient);
+        verify(log, times(3)).add(any(), eq(false));
+        verify(log, never()).add(any(), eq(true));
+        RequestContextHolder.resetRequestAttributes();
+        SecurityContextHolder.clearContext();
+        access.wrote("OVERDUE", "CARE_TASK", null, patient);
+        access.wroteWard("COMPLETE", "ROUND", null, home);
+        verify(log, times(2)).add(any(), eq(true));
+        verify(log, times(3)).add(any(), eq(false));
+    }
+
+    @Test
     void aRequestThatForgotToOpenThePatientIsShownForReview() {
         access.wrote("UPDATE", "THING", null, patient);
         assertThat(last().getWardCheck()).isEqualTo(WardCheck.WARD_UNKNOWN);

@@ -26,7 +26,7 @@ import java.util.List;
  * Adds entries to the chain in the caller's transaction: no entry, no change. They are written just before the commit,
  * under one lock for the whole service, so two writers can never continue from the same entry. That lock is the last one
  * a transaction takes, so it cannot deadlock with the locks on patients, rounds, reviews or tasks.
- * One exception: an emergency is never refused because its entry cannot be written.
+ * Two exceptions are never refused because their entry cannot be written: an emergency, and work of the system itself.
  */
 @Slf4j
 @Component
@@ -46,8 +46,8 @@ public class AuditLog {
         add(entry, false);
     }
 
-    /** emergency: the change goes ahead even if its entries cannot be written. They are kept aside and added late. */
-    public void add(AuditEntry entry, boolean emergency) {
+    /** goesAhead: the change is made even if its entries cannot be written. They are kept aside and added late. */
+    public void add(AuditEntry entry, boolean goesAhead) {
         if (!TransactionSynchronizationManager.isActualTransactionActive() || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
             throw new IllegalStateException("An audit entry needs the transaction of the change it records");
         }
@@ -59,7 +59,7 @@ public class AuditLog {
         }
         entry.setTimestamp(clock.instant().truncatedTo(ChronoUnit.MICROS)); // in case it is added late: when it happened
         pending.entries.add(entry);
-        pending.emergency |= emergency;
+        pending.goesAhead |= goesAhead;
     }
 
     private void writeTheChange() { // not named flush: Pending inherits one that does nothing
@@ -101,11 +101,11 @@ public class AuditLog {
                         e.getPatientId(), e.getWardContext(), e.getWardCheck().name(), e.getReason(), cause, position++);
             }
             waitAsBefore();
-            return "AUDIT an emergency went ahead WITHOUT its entry (%s). Kept, and added late: %s".formatted(cause, what);
+            return "AUDIT a change that must not wait went ahead WITHOUT its entry (%s). Kept, and added late: %s".formatted(cause, what);
         } catch (RuntimeException e) {
             jdbc.execute("rollback to savepoint audit_entries");
             // At once, not after the commit: nothing else would be left if the service stopped in between.
-            log.error("AUDIT an emergency goes ahead WITHOUT its entry ({}), and it could NOT be kept either ({}). This line is the only record: {}",
+            log.error("AUDIT a change that must not wait goes ahead WITHOUT its entry ({}), and it could NOT be kept either ({}). This line is the only record: {}",
                     cause, cause(e), what);
             return null;
         }
@@ -181,13 +181,13 @@ public class AuditLog {
 
     private final class Pending implements TransactionSynchronization {
         private final List<AuditEntry> entries = new ArrayList<>();
-        private boolean emergency;
+        private boolean goesAhead;
         private String missed;
 
         @Override
         public void beforeCommit(boolean readOnly) {
             writeTheChange();
-            if (emergency) missed = appendOrKeep(entries);
+            if (goesAhead) missed = appendOrKeep(entries);
             else append(entries);
         }
 

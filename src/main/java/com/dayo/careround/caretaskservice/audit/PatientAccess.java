@@ -75,7 +75,7 @@ public class PatientAccess {
         Access access = opened().get(patientId);
         // A request that did not open the patient is a programming mistake: it is shown for review, never hidden.
         if (access == null) access = principal() == null ? new Access(null, WardCheck.SYSTEM, null, false) : new Access(null, WardCheck.WARD_UNKNOWN, stated(), false);
-        auditLog.add(entry(action, resourceType, resourceId, patientId, access), access.emergency());
+        auditLog.add(entry(action, resourceType, resourceId, patientId, access), goesAhead(access));
     }
 
     /** Before the data is returned: every read outside the ward, and one entry per person, ward and kind every 15 minutes inside it. */
@@ -92,7 +92,8 @@ public class PatientAccess {
     }
 
     public void wroteWard(String action, String resourceType, UUID resourceId, UUID ward) {
-        auditLog.add(entry(action, resourceType, resourceId, null, access(ward, stated())), false);
+        Access access = access(ward, stated());
+        auditLog.add(entry(action, resourceType, resourceId, null, access), goesAhead(access));
     }
 
     /** The list of a whole ward: one entry for the ward. */
@@ -116,6 +117,12 @@ public class PatientAccess {
             seen.values().removeIf(at -> !now.isBefore(at.plus(COARSE)));
             seen.put(key, now);
         }
+    }
+
+    // An emergency, and work nobody asked for in person: overdue tasks, a discharge event, tasks from a care plan. Refusing those
+    // would leave a patient without an alert or a discharged one with open orders, and there is nobody to try again.
+    private static boolean goesAhead(Access access) {
+        return access.emergency() || access.check() == WardCheck.SYSTEM;
     }
 
     private Access access(UUID ward, String reason) {
