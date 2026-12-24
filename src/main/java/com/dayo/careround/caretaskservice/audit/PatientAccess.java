@@ -34,7 +34,7 @@ public class PatientAccess {
     private static final String OPENED = PatientAccess.class.getName();
     private static final Duration COARSE = Duration.ofMinutes(15);
 
-    private record Access(UUID ward, WardCheck check, String reason) {}
+    private record Access(UUID ward, WardCheck check, String reason, boolean emergency) {}
     private record Seen(UUID actor, UUID ward, String kind) {}
 
     private final AuditLog auditLog;
@@ -52,30 +52,36 @@ public class PatientAccess {
         opened().put(patientId, access);
     }
 
-    /** Declaring, acknowledging and stabilizing an emergency, and admitting a patient: never needs a reason, still recorded. */
+    /** Declaring, stabilizing and looking up an emergency: never needs a reason, and goes ahead even if the audit log fails. */
+    public void openForEmergency(UUID patientId, UUID ward) {
+        Access access = access(ward, stated());
+        opened().put(patientId, new Access(ward, access.check(), access.reason(), true));
+    }
+
+    /** Admitting a patient, one's own list of tasks: never needs a reason, still recorded. */
     public void openWithoutReason(UUID patientId, UUID ward) {
         opened().put(patientId, access(ward, stated()));
     }
 
-    /** An emergency note while the emergency is active. */
+    /** An emergency note while the emergency is active. Goes ahead even if the audit log fails. */
     public void openForActiveEmergency(UUID patientId, UUID ward) {
         Access access = access(ward, stated());
         boolean fill = access.check().flagged() && access.reason() == null;
-        opened().put(patientId, fill ? new Access(ward, access.check(), ACTIVE_EMERGENCY) : access);
+        opened().put(patientId, new Access(ward, access.check(), fill ? ACTIVE_EMERGENCY : access.reason(), true));
     }
 
     /** A change, in the transaction that makes it. */
     public void wrote(String action, String resourceType, UUID resourceId, UUID patientId) {
         Access access = opened().get(patientId);
         // A request that did not open the patient is a programming mistake: it is shown for review, never hidden.
-        if (access == null) access = principal() == null ? new Access(null, WardCheck.SYSTEM, null) : new Access(null, WardCheck.WARD_UNKNOWN, stated());
-        auditLog.add(entry(action, resourceType, resourceId, patientId, access));
+        if (access == null) access = principal() == null ? new Access(null, WardCheck.SYSTEM, null, false) : new Access(null, WardCheck.WARD_UNKNOWN, stated(), false);
+        auditLog.add(entry(action, resourceType, resourceId, patientId, access), access.emergency());
     }
 
     /** Before the data is returned: every read outside the ward, and one entry per person, ward and kind every 15 minutes inside it. */
     public void read(String kind, UUID resourceId, UUID patientId) {
         Access access = opened().get(patientId);
-        if (access == null) access = new Access(null, WardCheck.WARD_UNKNOWN, stated());
+        if (access == null) access = new Access(null, WardCheck.WARD_UNKNOWN, stated(), false);
         saveRead(kind, resourceId, patientId, access);
     }
 
@@ -86,7 +92,7 @@ public class PatientAccess {
     }
 
     public void wroteWard(String action, String resourceType, UUID resourceId, UUID ward) {
-        auditLog.add(entry(action, resourceType, resourceId, null, access(ward, stated())));
+        auditLog.add(entry(action, resourceType, resourceId, null, access(ward, stated())), false);
     }
 
     /** The list of a whole ward: one entry for the ward. */
@@ -105,7 +111,7 @@ public class PatientAccess {
             if (last != null && now.isBefore(last.plus(COARSE))) return;
         }
         AuditEntry entry = coarse ? entry("VIEW_WARD", kind, null, null, access) : entry("VIEW", kind, resourceId, patientId, access);
-        transactionTemplate.executeWithoutResult(tx -> auditLog.add(entry));
+        transactionTemplate.executeWithoutResult(tx -> auditLog.add(entry, access.emergency()));
         if (coarse) { // only once it is stored
             seen.values().removeIf(at -> !now.isBefore(at.plus(COARSE)));
             seen.put(key, now);
@@ -116,7 +122,7 @@ public class PatientAccess {
         CareRoundPrincipal who = principal();
         WardCheck check = who == null ? WardCheck.SYSTEM : ward == null ? WardCheck.WARD_UNKNOWN
                 : !"ADMIN".equals(who.role()) && ward.equals(who.assignedWardId()) ? WardCheck.IN_WARD : WardCheck.OUT_OF_WARD; // an admin has no ward, whatever the token says
-        return new Access(ward, check, check.flagged() ? reason : null);
+        return new Access(ward, check, check.flagged() ? reason : null, false);
     }
 
     private static AuditEntry entry(String action, String resourceType, UUID resourceId, UUID patientId, Access access) {

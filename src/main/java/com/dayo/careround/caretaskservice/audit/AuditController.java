@@ -23,6 +23,7 @@ public class AuditController {
 
     private final AuditEntryRepository entries;
     private final AuditVerifier verifier;
+    private final AuditMissedRepository missed;
 
     @GetMapping
     public ResponseEntity<PageResponse<AuditEntryResponse>> list(@RequestParam(defaultValue = "false") boolean flagged,
@@ -42,6 +43,12 @@ public class AuditController {
             return cb.and(all.toArray(Predicate[]::new));
         }, PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by(Sort.Direction.DESC, "seq")));
         return ResponseEntity.ok(PageResponse.of(found, AuditEntryResponse::of));
+    }
+
+    /** Emergencies that went ahead although their entry could not be written; the ones not yet in the chain first. */
+    @GetMapping("/missed")
+    public ResponseEntity<PageResponse<AuditMissedResponse>> missed(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(PageResponse.of(missed.all(PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100))), AuditMissedResponse::of));
     }
 
     @GetMapping("/verify")

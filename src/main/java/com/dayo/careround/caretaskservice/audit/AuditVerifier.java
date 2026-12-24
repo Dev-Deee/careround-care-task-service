@@ -20,6 +20,7 @@ public class AuditVerifier {
 
     private final AuditEntryRepository entries;
     private final AuditCheckpoints checkpoints;
+    private final AuditMissedRepository missed;
 
     public AuditVerification verify() {
         TreeMap<Long, String> expected = null;
@@ -49,11 +50,11 @@ public class AuditVerifier {
         // Without checkpoints nobody can tell whether the newest entries are gone or all of it was written again.
         String unsure = seq > 0 && (known == null || known == 0) ? "not compared: no checkpoints could be read" : null;
         if (unsure != null) log.warn("AUDIT the chain is consistent, but it was {}", unsure);
-        return new AuditVerification(true, seq, known, null, unsure);
+        return new AuditVerification(true, seq, known, null, unsure, missed.countByAddedSeqIsNull());
     }
 
-    private static AuditVerification broken(long checked, Integer checkpoints, long seq, String problem) {
+    private AuditVerification broken(long checked, Integer known, long seq, String problem) {
         log.error("AUDIT the chain is broken at entry {}: {}", seq, problem);
-        return new AuditVerification(false, checked, checkpoints, seq, problem);
+        return new AuditVerification(false, checked, known, seq, problem, missed.countByAddedSeqIsNull());
     }
 }

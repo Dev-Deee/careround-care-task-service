@@ -25,6 +25,10 @@ final class AuditHash {
                 all.append(text.length()).append(':').append(text).append(';');
             }
         }
+        if (e.getOccurredAt() != null) { // one field more, only in late entries
+            String text = Long.toString(ChronoUnit.MICROS.between(java.time.Instant.EPOCH, e.getOccurredAt()));
+            all.append(text.length()).append(':').append(text).append(';');
+        }
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(all.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException ex) {

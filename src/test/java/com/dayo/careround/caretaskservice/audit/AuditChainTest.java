@@ -21,7 +21,7 @@ class AuditChainTest {
     private final TreeMap<Long, String> published = new TreeMap<>();
     private final AuditEntryRepository entries = mock(AuditEntryRepository.class);
     private final AuditCheckpoints checkpoints = mock(AuditCheckpoints.class);
-    private final AuditVerifier verifier = new AuditVerifier(entries, checkpoints);
+    private final AuditVerifier verifier = new AuditVerifier(entries, checkpoints, mock(AuditMissedRepository.class));
 
     @BeforeEach
     void fiveEntries() {
@@ -50,7 +50,7 @@ class AuditChainTest {
     @Test
     void anUntouchedChainIsIntact() {
         published.put(3L, table.get(2).getEntryHash());
-        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, 1, null, null));
+        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, 1, null, null, 0));
     }
 
     @Test
@@ -92,7 +92,7 @@ class AuditChainTest {
     @Test
     void withoutKafkaTheChainItselfIsStillChecked() {
         when(checkpoints.all()).thenThrow(new IllegalStateException("no broker"));
-        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, null, null, "not compared: no checkpoints could be read"));
+        assertThat(verifier.verify()).isEqualTo(new AuditVerification(true, 5, null, null, "not compared: no checkpoints could be read", 0));
         table.get(1).setReason("something else");
         assertThat(verifier.verify().firstMismatchSeq()).isEqualTo(2L);
     }
@@ -106,5 +106,16 @@ class AuditChainTest {
         a.setAction("AB"); a.setResourceType("C");
         b.setAction("A"); b.setResourceType("BC");
         assertThat(AuditHash.of(a)).isNotEqualTo(AuditHash.of(b));
+    }
+
+    @Test
+    void theOriginalTimeOfALateEntryIsPartOfTheChain() {
+        AuditEntry late = table.get(4); // the newest: nothing after it changes
+        late.setOccurredAt(late.getTimestamp().minusSeconds(3600));
+        assertThat(verifier.verify().firstMismatchSeq()).isEqualTo(5L); // marked as late afterwards
+        late.setEntryHash(AuditHash.of(late));
+        assertThat(verifier.verify().intact()).isTrue();
+        late.setOccurredAt(late.getOccurredAt().plusSeconds(1));
+        assertThat(verifier.verify().firstMismatchSeq()).isEqualTo(5L);
     }
 }

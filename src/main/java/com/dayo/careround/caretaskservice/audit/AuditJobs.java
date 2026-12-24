@@ -17,11 +17,17 @@ public class AuditJobs {
 
     private final AuditCheckpoints checkpoints;
     private final AuditVerifier verifier;
+    private final AuditLate late;
     private final ExecutorService thread = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("audit").daemon().factory());
 
     @Scheduled(fixedDelayString = "${app.audit.checkpoint-every:5m}", initialDelayString = "${app.audit.checkpoint-every:5m}")
     public void checkpoint() {
         run("checkpoint", checkpoints::publish);
+    }
+
+    @Scheduled(fixedDelayString = "${app.audit.late-every:30s}", initialDelayString = "${app.audit.late-every:30s}")
+    public void addMissed() {
+        run("late entries", late::addMissed);
     }
 
     @Scheduled(cron = "${app.audit.verify-cron:0 30 2 * * *}")

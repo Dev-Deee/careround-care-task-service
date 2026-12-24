@@ -22,6 +22,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class PatientAccessTest {
@@ -57,7 +59,7 @@ class PatientAccessTest {
 
     private List<AuditEntry> written() {
         ArgumentCaptor<AuditEntry> all = ArgumentCaptor.forClass(AuditEntry.class);
-        verify(log, atLeast(0)).add(all.capture());
+        verify(log, atLeast(0)).add(all.capture(), anyBoolean());
         return all.getAllValues();
     }
 
@@ -158,10 +160,10 @@ class PatientAccessTest {
     @Test
     void aReadThatCouldNotBeRecordedIsNotForgotten() {
         access.open(patient, home);
-        doThrow(new IllegalStateException("database away")).doNothing().when(log).add(any());
+        doThrow(new IllegalStateException("database away")).doNothing().when(log).add(any(), anyBoolean());
         assertThatThrownBy(() -> access.read("THING", null, patient)).isInstanceOf(IllegalStateException.class);
         access.read("THING", null, patient);
-        verify(log, times(2)).add(any());
+        verify(log, times(2)).add(any(), anyBoolean());
     }
 
     @Test
@@ -176,5 +178,20 @@ class PatientAccessTest {
     void aRequestThatForgotToOpenThePatientIsShownForReview() {
         access.wrote("UPDATE", "THING", null, patient);
         assertThat(last().getWardCheck()).isEqualTo(WardCheck.WARD_UNKNOWN);
+    }
+
+    @Test
+    void onlyAnEmergencyGoesAheadWithoutItsEntry() {
+        access.openForEmergency(patient, other);
+        access.wrote("DECLARE", "EMERGENCY", null, patient);
+        access.read("EMERGENCY", null, patient);
+        access.openForActiveEmergency(patient, home);
+        access.wrote("CREATE", "NOTE", null, patient);
+        verify(log, times(3)).add(any(), eq(true));
+        access.openWithoutReason(patient, home);
+        access.wrote("DISCHARGE", "PATIENT", null, patient);
+        access.open(patient, home);
+        access.wrote("CREATE", "NOTE", null, patient);
+        verify(log, times(2)).add(any(), eq(false));
     }
 }

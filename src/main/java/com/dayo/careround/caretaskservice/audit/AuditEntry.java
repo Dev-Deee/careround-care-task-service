@@ -45,6 +45,9 @@ public class AuditEntry {
     @Enumerated(EnumType.STRING)
     private WardCheck wardCheck;
 
+    @Column
+    private Instant occurredAt; // only for an entry added late: when it really happened. timestamp is when it was added
+
     @Column(length = 500)
     private String reason;
 
