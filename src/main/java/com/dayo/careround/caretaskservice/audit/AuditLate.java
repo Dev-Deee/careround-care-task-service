@@ -11,7 +11,7 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Adds the entries an emergency had to go without, once the log can be written again: marked as late, with their own time. */
+/** Adds the entries an emergency or work of the system had to go without, once the log can be written again: marked as late, with their own time. */
 @Slf4j
 @Component
 @RequiredArgsConstructor

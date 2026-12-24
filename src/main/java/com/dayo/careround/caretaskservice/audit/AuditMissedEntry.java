@@ -6,7 +6,7 @@ import lombok.Data;
 import java.time.Instant;
 import java.util.UUID;
 
-/** An entry of an emergency that could not be written to the chain at the time. It stays here after it was added late. Ids only. */
+/** An entry of an emergency, or of work of the system, that could not be written to the chain at the time. It stays here after it was added late. Ids only. */
 @Data
 @Entity
 @Table(name = "audit_missed_entries")
