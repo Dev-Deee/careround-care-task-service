@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import jakarta.persistence.criteria.Expression;
 import com.dayo.careround.caretaskservice.dto.response.PageResponse;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -38,8 +39,9 @@ public class AuditController {
             if (flagged) all.add(root.get("wardCheck").in(WardCheck.OUT_OF_WARD, WardCheck.WARD_UNKNOWN));
             if (patientId != null) all.add(cb.equal(root.get("patientId"), patientId));
             if (actorId != null) all.add(cb.equal(root.get("actorId"), actorId));
-            if (from != null) all.add(cb.greaterThanOrEqualTo(root.get("timestamp"), from));
-            if (to != null) all.add(cb.lessThan(root.get("timestamp"), to));
+            Expression<Instant> happened = cb.coalesce(root.get("occurredAt"), root.get("timestamp")); // a late entry is found under its own time
+            if (from != null) all.add(cb.greaterThanOrEqualTo(happened, from));
+            if (to != null) all.add(cb.lessThan(happened, to));
             return cb.and(all.toArray(Predicate[]::new));
         }, PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by(Sort.Direction.DESC, "seq")));
         return ResponseEntity.ok(PageResponse.of(found, AuditEntryResponse::of));

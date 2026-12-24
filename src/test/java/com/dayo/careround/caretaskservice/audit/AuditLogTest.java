@@ -1,5 +1,8 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import java.util.List;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.QueryTimeoutException;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,5 +113,47 @@ class AuditLogTest {
         verify(jdbc, times(2)).update(startsWith(CHAIN), any(Object[].class));
         verify(jdbc, never()).update(startsWith(KEPT), any(Object[].class));
         verify(jdbc).execute("release savepoint audit_entries");
+    }
+
+    private long tries() {
+        return mockingDetails(jdbc).getInvocations().stream().filter(c -> c.getMethod().getName().equals("query") && c.getArgument(0).toString().contains("advisory")).count();
+    }
+
+    @Test
+    void whenTheLogIsSilentOnlyTheFirstWaitsForIt() {
+        when(jdbc.query(startsWith("select seq"), any(ResultSetExtractor.class)))
+                .thenThrow(new QueryTimeoutException("x", new SQLException("x", "57014")));
+        AuditEntry e = new AuditEntry();
+        for (int i = 0; i < 3; i++) assertThatThrownBy(() -> auditLog.append(List.of(e))).isInstanceOf(DataAccessException.class);
+        assertThat(tries()).isEqualTo(1);
+        commit(true); // an emergency does not wait for it either
+        assertThat(tries()).isEqualTo(1);
+        verify(jdbc, times(2)).update(startsWith(KEPT), any(Object[].class));
+    }
+
+    @Test
+    void aRefusalIsNotSilence() {
+        refuse(CHAIN);
+        AuditEntry e = new AuditEntry();
+        e.setActorRole("NURSE");
+        e.setAction("X");
+        e.setResourceType("Y");
+        e.setWardCheck(WardCheck.IN_WARD);
+        for (int i = 0; i < 3; i++) assertThatThrownBy(() -> auditLog.append(List.of(e))).isInstanceOf(DataAccessException.class);
+        assertThat(tries()).isEqualTo(3);
+    }
+
+    @Test
+    void everyWayOfWaitingIsLimited() {
+        refuse(CHAIN);
+        commit(true);
+        InOrder order = inOrder(jdbc);
+        order.verify(jdbc).execute("set local lock_timeout = '2s'");
+        order.verify(jdbc).execute("set local statement_timeout = '3s'");
+        order.verify(jdbc).update(startsWith(CHAIN), any(Object[].class));
+        order.verify(jdbc).execute("rollback to savepoint audit_entries");
+        order.verify(jdbc).execute("set local statement_timeout = '3s'"); // the rollback undid it
+        order.verify(jdbc, times(2)).update(startsWith(KEPT), any(Object[].class));
+        order.verify(jdbc).execute("set local statement_timeout = 0");
     }
 }

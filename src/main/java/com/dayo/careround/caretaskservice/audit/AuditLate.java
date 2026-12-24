@@ -38,7 +38,7 @@ public class AuditLate {
     private int addBatch() {
         // One instance at a time; the other finds them added.
         jdbc.query("select pg_advisory_xact_lock(?)", rs -> { }, AuditLog.LOCK + 1);
-        List<AuditMissedEntry> rows = missed.findByAddedSeqIsNullOrderByOccurredAtAscIdAsc(Limit.of(BATCH));
+        List<AuditMissedEntry> rows = missed.findByAddedSeqIsNullOrderByOccurredAtAscPositionAsc(Limit.of(BATCH));
         List<AuditEntry> entries = new ArrayList<>();
         for (AuditMissedEntry m : rows) {
             AuditEntry e = new AuditEntry();
@@ -55,7 +55,7 @@ public class AuditLate {
             entries.add(e);
         }
         if (entries.isEmpty()) return 0;
-        auditLog.append(entries, "5s");
+        auditLog.append(entries);
         for (int i = 0; i < rows.size(); i++) { // in the same transaction: added exactly once
             jdbc.update("update audit_missed_entries set added_at = ?, added_seq = ? where id = ?",
                     Timestamp.from(entries.get(i).getTimestamp()), entries.get(i).getSeq(), rows.get(i).getId());

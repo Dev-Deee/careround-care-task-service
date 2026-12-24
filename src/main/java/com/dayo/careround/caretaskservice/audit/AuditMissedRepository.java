@@ -13,7 +13,7 @@ public interface AuditMissedRepository extends Repository<AuditMissedEntry, UUID
 
     long countByAddedSeqIsNull();
 
-    List<AuditMissedEntry> findByAddedSeqIsNullOrderByOccurredAtAscIdAsc(Limit limit);
+    List<AuditMissedEntry> findByAddedSeqIsNullOrderByOccurredAtAscPositionAsc(Limit limit);
 
     // The ones still waiting first.
     @Query("select m from AuditMissedEntry m order by case when m.addedSeq is null then 0 else 1 end, m.occurredAt desc, m.id")

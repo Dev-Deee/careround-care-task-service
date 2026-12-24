@@ -1,5 +1,8 @@
 package com.dayo.careround.caretaskservice.audit;
 
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.dao.DataAccessResourceFailureException;
 import java.sql.SQLException;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +37,9 @@ public class AuditLog {
     private final JdbcTemplate jdbc;
     private final EntityManager entityManager;
     private final Clock clock;
+    private static final Long ANSWERS = Long.MIN_VALUE;
+    private static final Duration TRY_AGAIN = Duration.ofSeconds(5);
+    private final AtomicReference<Long> silentSince = new AtomicReference<>(ANSWERS);
 
     public void add(AuditEntry entry) {
         add(entry, false);
@@ -50,6 +56,7 @@ public class AuditLog {
             TransactionSynchronizationManager.bindResource(this, pending);
             TransactionSynchronizationManager.registerSynchronization(pending);
         }
+        entry.setTimestamp(clock.instant().truncatedTo(ChronoUnit.MICROS)); // in case it is added late: when it happened
         pending.entries.add(entry);
         pending.emergency |= emergency;
     }
@@ -68,33 +75,36 @@ public class AuditLog {
     private String appendOrKeep(List<AuditEntry> entries) {
         jdbc.execute("savepoint audit_entries");
         try {
-            jdbc.execute("set local statement_timeout = '3s'");
-            append(entries, "2s");
-            jdbc.execute("set local statement_timeout = 0");
+            append(entries);
             jdbc.execute("release savepoint audit_entries");
             return null;
         } catch (RuntimeException e) {
-            jdbc.execute("rollback to savepoint audit_entries"); // also undoes the two time limits
+            jdbc.execute("rollback to savepoint audit_entries"); // also undoes the time limits
             return keep(entries, cause(e));
         }
     }
 
     private String keep(List<AuditEntry> entries, String cause) {
-        Timestamp now = Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS));
-        String what = entries.stream().map(e -> "%s %s %s, patient %s, by %s, ward %s (%s), at %s".formatted(e.getAction(), e.getResourceType(),
-                e.getResourceId(), e.getPatientId(), e.getActorId(), e.getWardContext(), e.getWardCheck(), now.toInstant())).toList().toString();
+        String what = entries.stream().map(e -> "%s %s %s, patient %s, by %s %s, ward %s (%s), reason %s, at %s".formatted(e.getAction(), e.getResourceType(),
+                e.getResourceId(), e.getPatientId(), e.getActorRole(), e.getActorId(), e.getWardContext(), e.getWardCheck(),
+                e.getReason() == null ? "none" : "given", e.getTimestamp())).toList().toString();
         try {
+            limitWaiting();
+            int position = 0;
             for (AuditEntry e : entries) {
                 jdbc.update("insert into audit_missed_entries (id, occurred_at, actor_id, actor_role, action, resource_type, resource_id, patient_id, "
-                                + "ward_context, ward_check, reason, cause) values (?,?,?,?,?,?,?,?,?,?,?,?)",
-                        UUID.randomUUID(), now, e.getActorId(), e.getActorRole(), e.getAction(), e.getResourceType(), e.getResourceId(),
-                        e.getPatientId(), e.getWardContext(), e.getWardCheck().name(), e.getReason(), cause);
+                                + "ward_context, ward_check, reason, cause, position) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        UUID.randomUUID(), Timestamp.from(e.getTimestamp()), e.getActorId(), e.getActorRole(), e.getAction(), e.getResourceType(), e.getResourceId(),
+                        e.getPatientId(), e.getWardContext(), e.getWardCheck().name(), e.getReason(), cause, position++);
             }
+            waitAsBefore();
             return "AUDIT an emergency went ahead WITHOUT its entry (%s). Kept, and added late: %s".formatted(cause, what);
         } catch (RuntimeException e) {
             jdbc.execute("rollback to savepoint audit_entries");
-            return "AUDIT an emergency went ahead WITHOUT its entry (%s), and it could NOT be kept either (%s). This line is the only record: %s"
-                    .formatted(cause, cause(e), what);
+            // At once, not after the commit: nothing else would be left if the service stopped in between.
+            log.error("AUDIT an emergency goes ahead WITHOUT its entry ({}), and it could NOT be kept either ({}). This line is the only record: {}",
+                    cause, cause(e), what);
+            return null;
         }
     }
 
@@ -107,11 +117,40 @@ public class AuditLog {
         return e.getClass().getSimpleName() + (state == null ? "" : " " + state);
     }
 
-    // In the transaction of the caller. Waiting is limited: whoever holds the lock may be stuck, and so would everybody else be.
-    void append(List<AuditEntry> entries, String patience) {
-        jdbc.execute("set local lock_timeout = '" + patience + "'");
-        jdbc.query("select pg_advisory_xact_lock(?)", rs -> { }, LOCK);
+    /** In the transaction of the caller, and never for long: that transaction holds locks and a connection emergencies need too. */
+    void append(List<AuditEntry> entries) {
+        if (!mayTry()) throw new DataAccessResourceFailureException("The audit log did not answer a moment ago");
+        try {
+            write(entries);
+            silentSince.set(ANSWERS);
+        } catch (RuntimeException e) {
+            // 55P03 waited too long for a lock, 57014 a statement ran too long.
+            if (cause(e).matches(".* (55P03|57014)")) silentSince.set(System.nanoTime());
+            throw e;
+        }
+    }
+
+    // After it was silent once, one request every five seconds tries again; the others fail at once instead of waiting in a queue.
+    private boolean mayTry() {
+        Long since = silentSince.get();
+        if (since.equals(ANSWERS)) return true;
+        long now = System.nanoTime();
+        return now - since > TRY_AGAIN.toNanos() && silentSince.compareAndSet(since, now);
+    }
+
+    private void limitWaiting() {
+        jdbc.execute("set local lock_timeout = '2s'");
+        jdbc.execute("set local statement_timeout = '3s'");
+    }
+
+    private void waitAsBefore() {
         jdbc.execute("set local lock_timeout = 0");
+        jdbc.execute("set local statement_timeout = 0");
+    }
+
+    private void write(List<AuditEntry> entries) {
+        limitWaiting();
+        jdbc.query("select pg_advisory_xact_lock(?)", rs -> { }, LOCK);
         // A statement of its own, after the lock: it sees what the previous holder committed.
         AuditEntry last = jdbc.query("select seq, entry_hash from audit_log_entries order by seq desc limit 1", rs -> {
             AuditEntry head = new AuditEntry();
@@ -134,6 +173,7 @@ public class AuditLog {
                     e.getOccurredAt() == null ? null : Timestamp.from(e.getOccurredAt()));
             last = e;
         }
+        waitAsBefore();
     }
 
     private final class Pending implements TransactionSynchronization {
@@ -145,7 +185,7 @@ public class AuditLog {
         public void beforeCommit(boolean readOnly) {
             writeTheChange();
             if (emergency) missed = appendOrKeep(entries);
-            else append(entries, "5s");
+            else append(entries);
         }
 
         @Override
@@ -160,7 +200,7 @@ public class AuditLog {
 
         @Override
         public void afterCompletion(int status) {
-            if (missed != null && status == STATUS_COMMITTED) log.error(missed);
+            if (missed != null && status != STATUS_ROLLED_BACK) log.error(missed);
             TransactionSynchronizationManager.unbindResourceIfPossible(AuditLog.this);
         }
     }
