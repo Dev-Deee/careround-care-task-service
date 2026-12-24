@@ -47,7 +47,7 @@ public class AuditController {
         return ResponseEntity.ok(PageResponse.of(found, AuditEntryResponse::of));
     }
 
-    /** Emergencies that went ahead although their entry could not be written; the ones not yet in the chain first. */
+    /** Emergencies and work of the system that went ahead although their entry could not be written; the ones not yet in the chain first. */
     @GetMapping("/missed")
     public ResponseEntity<PageResponse<AuditMissedResponse>> missed(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         return ResponseEntity.ok(PageResponse.of(missed.all(PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100))), AuditMissedResponse::of));
