@@ -18,11 +18,14 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -33,10 +36,13 @@ class AuditLogTest {
     private static final String CHAIN = "insert into audit_log_entries", KEPT = "insert into audit_missed_entries";
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final EntityManager entities = mock(EntityManager.class);
-    private final AuditLog auditLog = new AuditLog(jdbc, entities, Clock.systemUTC());
+    private static final Instant T0 = Instant.parse("2026-01-01T10:00:00Z");
+    private final Clock clock = mock(Clock.class);
+    private final AuditLog auditLog = new AuditLog(jdbc, entities, clock);
 
     @BeforeEach
     void begin() {
+        when(clock.instant()).thenReturn(T0);
         TransactionSynchronizationManager.initSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(true);
         AuditEntry head = new AuditEntry();
@@ -155,5 +161,25 @@ class AuditLogTest {
         order.verify(jdbc).execute("set local statement_timeout = '3s'"); // the rollback undid it
         order.verify(jdbc, times(2)).update(startsWith(KEPT), any(Object[].class));
         order.verify(jdbc).execute("set local statement_timeout = 0");
+    }
+
+    @Test
+    void theOriginalTimesAndOrderAreKept() {
+        refuse(CHAIN);
+        AuditEntry first = new AuditEntry(), second = new AuditEntry();
+        for (AuditEntry e : List.of(first, second)) {
+            e.setActorRole("NURSE");
+            e.setAction(e == first ? "DECLARE" : "SUSPEND");
+            e.setResourceType("X");
+            e.setWardCheck(WardCheck.IN_WARD);
+        }
+        when(clock.instant()).thenReturn(T0, T0.plusMillis(1), T0.plusSeconds(3));
+        auditLog.add(first, true);
+        auditLog.add(second, true);
+        TransactionSynchronizationManager.getSynchronizations().forEach(s -> s.beforeCommit(false));
+        var kept = mockingDetails(jdbc).getInvocations().stream().filter(c -> c.getMethod().getName().equals("update") && c.getRawArguments()[0].toString().startsWith(KEPT))
+                .map(c -> (Object[]) c.getRawArguments()[1]).toList();
+        assertThat(kept).extracting(a -> a[1], a -> a[4], a -> a[12]).containsExactly(
+                tuple(Timestamp.from(T0), "DECLARE", 0), tuple(Timestamp.from(T0.plusMillis(1)), "SUSPEND", 1));
     }
 }

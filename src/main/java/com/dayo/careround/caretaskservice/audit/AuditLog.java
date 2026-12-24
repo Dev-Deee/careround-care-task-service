@@ -1,6 +1,7 @@
 package com.dayo.careround.caretaskservice.audit;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.dao.DataAccessResourceFailureException;
 import java.sql.SQLException;
@@ -73,6 +74,7 @@ public class AuditLog {
 
     // A failed statement ends a Postgres transaction for good, unless it goes back to a savepoint.
     private String appendOrKeep(List<AuditEntry> entries) {
+        List<Instant> happened = entries.stream().map(AuditEntry::getTimestamp).toList(); // writing them sets the time they were added
         jdbc.execute("savepoint audit_entries");
         try {
             append(entries);
@@ -80,6 +82,7 @@ public class AuditLog {
             return null;
         } catch (RuntimeException e) {
             jdbc.execute("rollback to savepoint audit_entries"); // also undoes the time limits
+            for (int i = 0; i < entries.size(); i++) entries.get(i).setTimestamp(happened.get(i));
             return keep(entries, cause(e));
         }
     }
@@ -138,7 +141,7 @@ public class AuditLog {
         return now - since > TRY_AGAIN.toNanos() && silentSince.compareAndSet(since, now);
     }
 
-    private void limitWaiting() {
+    void limitWaiting() {
         jdbc.execute("set local lock_timeout = '2s'");
         jdbc.execute("set local statement_timeout = '3s'");
     }

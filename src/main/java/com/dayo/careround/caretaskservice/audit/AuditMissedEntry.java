@@ -49,8 +49,8 @@ public class AuditMissedEntry {
     @Column(nullable = false)
     private String cause;
 
-    @Column(nullable = false)
-    private int position; // the order within one change
+    @Column
+    private Integer position; // the order within one change
 
     @Column
     private Instant addedAt; // null while it waits

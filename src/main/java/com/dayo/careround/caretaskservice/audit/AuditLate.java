@@ -56,6 +56,7 @@ public class AuditLate {
         }
         if (entries.isEmpty()) return 0;
         auditLog.append(entries);
+        auditLog.limitWaiting(); // still holding the lock of the log
         for (int i = 0; i < rows.size(); i++) { // in the same transaction: added exactly once
             jdbc.update("update audit_missed_entries set added_at = ?, added_seq = ? where id = ?",
                     Timestamp.from(entries.get(i).getTimestamp()), entries.get(i).getSeq(), rows.get(i).getId());
