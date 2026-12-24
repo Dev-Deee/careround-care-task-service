@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.enums.PriorityLevel;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.OutboxEvent;
@@ -48,6 +49,7 @@ public class CareTaskService {
     private final MedicationRule medicationRule;
     private final OverdueScheduler overdueScheduler;
     private final PatientGate patientGate;
+    private final PatientAccess access;
 
     @Transactional
     public CareTaskResponse create(UUID createdBy, String creatorRole, CreateCareTaskRequest request) {
@@ -95,6 +97,7 @@ public class CareTaskService {
         // Last step before the write: whichever of this and the patient's discharge gets the lock first, no task stays open.
         patientGate.lockForNewWork(request.patientId());
         careTaskRepository.save(task);
+        wrote("CREATE", task);
         overdueScheduler.scheduleAfterCommit(task.getPublicId(), task.getDeadline());
         return toResponse(task);
     }
@@ -117,6 +120,7 @@ public class CareTaskService {
         boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.RETRACTED);
         careTaskRepository.save(task);
+        wrote("RETRACT", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
         if (hadGoneOverdue) publishTaskCancelled(task, callerId);
     }
@@ -145,6 +149,7 @@ public class CareTaskService {
             task.setStatus(CareTaskStatus.IN_PROGRESS);
         }
         careTaskRepository.save(task);
+        wrote("START", task);
         return toResponse(task);
     }
 
@@ -166,6 +171,7 @@ public class CareTaskService {
         task.setStatus(CareTaskStatus.COMPLETED);
         task.setCompletedAt(Instant.now());
         careTaskRepository.save(task);
+        wrote("COMPLETE", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
 
         publishMedicationAdministeredIfApplicable(task, nurseId);
@@ -249,6 +255,7 @@ public class CareTaskService {
         task.setCancelledBy(callerId);
         task.setCancellationReason(request.reason());
         careTaskRepository.save(task);
+        wrote("CANCEL", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
         if (hadGoneOverdue) publishTaskCancelled(task, callerId);
         return toResponse(task);
@@ -277,6 +284,7 @@ public class CareTaskService {
         task.setRefusalReason(request.reason());
         task.setRefusedAt(Instant.now());
         careTaskRepository.save(task);
+        wrote("REFUSE", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
 
         // TODO: route through the Alert mechanism (§7.3-style guaranteed-acknowledgement pattern)
@@ -288,6 +296,16 @@ public class CareTaskService {
     @Transactional
     public CareTaskResponse getByPublicId(UUID publicId) {
         return toResponse(findOrThrow(publicId));
+    }
+
+    private void wrote(String action, CareTask task) {
+        access.wrote(action, "CARE_TASK", task.getPublicId(), task.getPatientId());
+    }
+
+    // Whose task it is, before it is opened. 404 for an unknown task.
+    public UUID patientOf(UUID publicId) {
+        return careTaskRepository.findPatientIdByPublicId(publicId)
+                .orElseThrow(() -> new CareTaskNotFoundException("No care task with that public id"));
     }
 
     // Every status change starts here. It locks one task row only, and reads it only then.

@@ -1,5 +1,9 @@
 package com.dayo.careround.caretaskservice.controllers;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
+import com.dayo.careround.caretaskservice.audit.PatientWards;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import com.dayo.careround.caretaskservice.data.models.enums.PriorityLevel;
 import com.dayo.careround.caretaskservice.dto.request.CancelCareTaskRequest;
 import com.dayo.careround.caretaskservice.dto.request.CreateCareTaskRequest;
@@ -34,6 +38,13 @@ public class CareTaskController {
     private final CareTaskService careTaskService;
     private final CareTaskQueryService careTaskQueryService;
     private final ChargeVerificationClient chargeVerificationClient;
+    private final PatientAccess access;
+    private final PatientWards wards;
+
+    private UUID open(UUID patientId) {
+        access.open(patientId, wards.wardOf(patientId));
+        return patientId;
+    }
 
     // Ward supervision aggregate: ADMIN, or the ward's active charge nurse (checked live with ward-service; 503 if it
     // cannot be reached). Everyone else 403. from/to are ISO instants; default window now - 24h .. now + 24h.
@@ -73,7 +84,20 @@ public class CareTaskController {
         UUID nurse = mine ? principal.userId() : assignedNurseId;
         var filter = new CareTaskQueryService.Filter(wardId, patientId, nurse, unassigned, status, priority, overdueDerived,
                 priorityLevel);
-        return ResponseEntity.ok(careTaskQueryService.list(filter, page, size, careTaskService::toResponse));
+        if (patientId != null) {
+            access.read("CARE_TASK", null, open(patientId));
+        } else if (wardId != null) {
+            access.readWard("CARE_TASK", wardId);
+        }
+        PageResponse<CareTaskResponse> found = careTaskQueryService.list(filter, page, size, careTaskService::toResponse);
+        if (patientId == null && wardId == null) { // a nurse's tasks, possibly of several wards
+            Map<UUID, UUID> patients = new LinkedHashMap<>();
+            found.items().forEach(t -> patients.put(t.patientId(), t.wardId()));
+            // One's own list is never held back: claiming the task already took a reason. It is flagged all the same.
+            patients.forEach(principal.userId().equals(nurse) ? access::openWithoutReason : access::open);
+            patients.keySet().forEach(p -> access.read("CARE_TASK", null, p));
+        }
+        return ResponseEntity.ok(found);
     }
 
     @PostMapping
@@ -81,6 +105,7 @@ public class CareTaskController {
     public ResponseEntity<CareTaskResponse> create(
             @Valid @RequestBody CreateCareTaskRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(request.patientId());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(careTaskService.create(principal.userId(), principal.role(), request));
     }
@@ -93,11 +118,13 @@ public class CareTaskController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        access.read("MEDICATION_LOG", null, open(patientId));
         return ResponseEntity.ok(careTaskQueryService.medicationLog(patientId, principal.userId(), page, size));
     }
 
     @GetMapping("/{publicId}")
     public ResponseEntity<CareTaskResponse> getByPublicId(@PathVariable UUID publicId) {
+        access.read("CARE_TASK", publicId, open(careTaskService.patientOf(publicId)));
         return ResponseEntity.ok(careTaskService.getByPublicId(publicId));
     }
 
@@ -106,6 +133,7 @@ public class CareTaskController {
     public ResponseEntity<Void> retract(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(careTaskService.patientOf(publicId));
         careTaskService.retract(publicId, principal.userId());
         return ResponseEntity.noContent().build();
     }
@@ -115,6 +143,7 @@ public class CareTaskController {
     public ResponseEntity<CareTaskResponse> claimOrStart(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(careTaskService.patientOf(publicId));
         return ResponseEntity.ok(careTaskService.claimOrStart(publicId, principal.userId()));
     }
 
@@ -123,6 +152,7 @@ public class CareTaskController {
     public ResponseEntity<CareTaskResponse> complete(
             @PathVariable UUID publicId,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(careTaskService.patientOf(publicId));
         return ResponseEntity.ok(careTaskService.complete(publicId, principal.userId()));
     }
 
@@ -132,6 +162,7 @@ public class CareTaskController {
             @PathVariable UUID publicId,
             @Valid @RequestBody CancelCareTaskRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(careTaskService.patientOf(publicId));
         return ResponseEntity.ok(careTaskService.cancel(publicId, principal.userId(), request));
     }
 
@@ -141,6 +172,7 @@ public class CareTaskController {
             @PathVariable UUID publicId,
             @Valid @RequestBody RefuseCareTaskRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(careTaskService.patientOf(publicId));
         return ResponseEntity.ok(careTaskService.refuse(publicId, principal.userId(), request));
     }
 }

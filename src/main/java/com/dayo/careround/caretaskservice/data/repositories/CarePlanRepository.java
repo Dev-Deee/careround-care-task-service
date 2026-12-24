@@ -29,4 +29,7 @@ public interface CarePlanRepository extends JpaRepository<CarePlan, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from CarePlan p where p.patientId = :patientId and p.active = true order by p.id")
     List<CarePlan> lockActiveByPatientId(@Param("patientId") UUID patientId);
+
+    @Query("select p.patientId from CarePlan p where p.publicId = :publicId")
+    Optional<UUID> findPatientIdByPublicId(@Param("publicId") UUID publicId);
 }
