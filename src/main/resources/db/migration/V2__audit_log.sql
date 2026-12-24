@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS audit_log_entries (
     CONSTRAINT audit_log_entries_ward_check_check CHECK (ward_check IN ('IN_WARD', 'OUT_OF_WARD', 'WARD_UNKNOWN', 'SYSTEM'))
 );
 
+-- These two came later than the tables, in case a database only ran the first version of 11b.
+ALTER TABLE audit_log_entries ADD COLUMN IF NOT EXISTS occurred_at timestamp(6) with time zone;
+
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log_entries (actor_id, seq);
 CREATE INDEX IF NOT EXISTS idx_audit_patient ON audit_log_entries (patient_id, seq);
 
@@ -41,3 +44,5 @@ CREATE TABLE IF NOT EXISTS audit_missed_entries (
     CONSTRAINT audit_missed_entries_pkey PRIMARY KEY (id),
     CONSTRAINT audit_missed_entries_ward_check_check CHECK (ward_check IN ('IN_WARD', 'OUT_OF_WARD', 'WARD_UNKNOWN', 'SYSTEM'))
 );
+
+ALTER TABLE audit_missed_entries ADD COLUMN IF NOT EXISTS "position" integer;
