@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.CarePlan;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskOrigin;
@@ -29,6 +30,7 @@ public class CarePlanTaskGenerator {
     private final PatientLookupClient patientLookupClient;
     private final PatientGate patientGate;
     private final OverdueScheduler overdueScheduler;
+    private final PatientAccess access;
 
     // Returns true if a task was created. patient-service is asked first; then patient lock, plan lock, fresh checks.
     @Transactional
@@ -82,6 +84,7 @@ public class CarePlanTaskGenerator {
         task.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
 
         careTaskRepository.save(task);
+        access.wrote("CREATE", "CARE_TASK", task.getPublicId(), task.getPatientId());
         overdueScheduler.scheduleAfterCommit(task.getPublicId(), task.getDeadline());
     }
 }

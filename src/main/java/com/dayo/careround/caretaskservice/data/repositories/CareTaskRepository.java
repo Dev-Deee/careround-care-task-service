@@ -62,4 +62,8 @@ public interface CareTaskRepository extends JpaRepository<CareTask, UUID>, JpaSp
             + " and exists (select 1 from MedicationDetails m where m.careTaskId = t.id)")
     Page<CareTask> findMedicationOrders(@Param("patientId") UUID patientId, @Param("createdBy") UUID createdBy,
                                         Pageable pageable);
+
+    // The id only, so that the entity is not loaded before its row is locked.
+    @Query("select t.patientId from CareTask t where t.publicId = :publicId")
+    Optional<UUID> findPatientIdByPublicId(@Param("publicId") UUID publicId);
 }

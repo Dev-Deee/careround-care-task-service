@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.exception;
 
+import com.dayo.careround.caretaskservice.audit.ReasonRequiredException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,14 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    // The code tells the client to ask for a reason and repeat the request with it.
+    @ExceptionHandler(ReasonRequiredException.class)
+    public ResponseEntity<Map<String, Object>> handleReasonRequired(ReasonRequiredException ex) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>(buildResponse(HttpStatus.FORBIDDEN, ex.getMessage()).getBody());
+        body.put("code", "REASON_REQUIRED");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+    }
 
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<Map<String, Object>> handleBadRequest(BadRequestException ex) {

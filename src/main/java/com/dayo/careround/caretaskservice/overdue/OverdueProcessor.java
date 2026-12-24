@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.overdue;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.OutboxEvent;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
@@ -36,15 +37,17 @@ public class OverdueProcessor {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final Duration backfillMaxAge;
+    private final PatientAccess access;
 
     public OverdueProcessor(CareTaskRepository careTaskRepository, OutboxEventRepository outboxEventRepository,
-                            MedicationRule medicationRule, ObjectMapper objectMapper, Clock clock,
+                            MedicationRule medicationRule, ObjectMapper objectMapper, Clock clock, PatientAccess access,
                             @Value("${app.overdue.backfill-max-age-hours:24}") long backfillMaxAgeHours) {
         this.careTaskRepository = careTaskRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.medicationRule = medicationRule;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.access = access;
         this.backfillMaxAge = Duration.ofHours(backfillMaxAgeHours);
     }
 
@@ -60,6 +63,7 @@ public class OverdueProcessor {
         task.setStatus(CareTaskStatus.OVERDUE);
         task.setOverdueAt(now);
         careTaskRepository.save(task);
+        access.wrote("OVERDUE", "CARE_TASK", task.getPublicId(), task.getPatientId());
         log.info("Task {} OVERDUE (deadline {}, was {})", task.getPublicId(), task.getDeadline(), wasStatus);
 
         if (Duration.between(task.getDeadline(), now).compareTo(backfillMaxAge) > 0) {

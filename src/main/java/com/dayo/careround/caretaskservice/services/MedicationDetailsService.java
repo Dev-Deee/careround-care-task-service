@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.services;
 
+import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
 import com.dayo.careround.caretaskservice.data.models.MedicationDetails;
 import com.dayo.careround.caretaskservice.data.repositories.CareTaskRepository;
@@ -24,6 +25,7 @@ public class MedicationDetailsService {
 
     private final MedicationDetailsRepository medicationDetailsRepository;
     private final CareTaskRepository careTaskRepository;
+    private final PatientAccess access;
 
     @Transactional
     /**
@@ -59,6 +61,7 @@ public class MedicationDetailsService {
         details.setInstructions(request.instructions());
 
         medicationDetailsRepository.save(details);
+        access.wrote("ATTACH_MEDICATION", "CARE_TASK", careTaskPublicId, task.getPatientId());
         return toResponse(details, task);
     }
 
