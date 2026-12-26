@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.dto.response;
 
+import com.dayo.careround.caretaskservice.data.models.enums.RefusalKind;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import com.dayo.careround.caretaskservice.data.models.enums.MedicationRoute;
 import com.dayo.careround.caretaskservice.data.models.enums.MedicationUnit;
@@ -26,5 +27,13 @@ public record MedicationLogEntryResponse(
         Instant createdAt,
         Instant administeredAt,     // completedAt; null unless COMPLETED
         UUID administeredByNurseId, // the assigned nurse who completed it; null unless COMPLETED
-        boolean overdueDerived
+        boolean overdueDerived,
+        RefusalKind refusalKind,
+        String refusalReason,
+        UUID refusedBy,
+        Instant refusedAt,
+        String cancellationReason,
+        UUID cancelledBy,
+        Instant cancelledAt,
+        Instant startedAt
 ) {}

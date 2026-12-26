@@ -1,5 +1,16 @@
 package com.dayo.careround.caretaskservice.services;
 
+import java.util.Optional;
+import java.util.Objects;
+import java.util.List;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.dayo.careround.caretaskservice.dto.response.OrderedMedicine;
+import com.dayo.careround.caretaskservice.dto.request.OrderMedicineRequest;
+import com.dayo.careround.caretaskservice.data.repositories.CareTaskMoveRepository;
+import com.dayo.careround.caretaskservice.data.repositories.MedicationDetailsRepository;
+import com.dayo.careround.caretaskservice.data.models.enums.RefusalKind;
+import com.dayo.careround.caretaskservice.data.models.CareTaskMove;
+import com.dayo.careround.caretaskservice.data.models.MedicationDetails;
 import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.data.models.enums.PriorityLevel;
 import com.dayo.careround.caretaskservice.data.models.CareTask;
@@ -50,6 +61,8 @@ public class CareTaskService {
     private final OverdueScheduler overdueScheduler;
     private final PatientGate patientGate;
     private final PatientAccess access;
+    private final MedicationDetailsRepository medicationDetails;
+    private final CareTaskMoveRepository moves;
 
     @Transactional
     public CareTaskResponse create(UUID createdBy, String creatorRole, CreateCareTaskRequest request) {
@@ -117,6 +130,7 @@ public class CareTaskService {
             throw new UndoWindowExpiredException("The undo window for this task has passed");
         }
 
+        requireOpen(task, "undo");
         boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.RETRACTED);
         careTaskRepository.save(task);
@@ -147,6 +161,10 @@ public class CareTaskService {
 
         if (task.getStatus() == CareTaskStatus.PENDING) {
             task.setStatus(CareTaskStatus.IN_PROGRESS);
+        }
+        if (task.getStartedAt() == null) { // tapping again on an OVERDUE task changes nothing
+            task.setStartedAt(Instant.now());
+            task.setStartedBy(nurseId);
         }
         careTaskRepository.save(task);
         wrote("START", task);
@@ -239,25 +257,32 @@ public class CareTaskService {
 
     @Transactional
     public CareTaskResponse cancel(UUID publicId, UUID callerId, CancelCareTaskRequest request) {
+        return cancel(publicId, callerId, false, request);
+    }
+
+    /** doctorOfTheWard: the caller is a doctor of the patient's own ward, who may stop any doctor's order there (FR-2.4). */
+    @Transactional
+    public CareTaskResponse cancel(UUID publicId, UUID callerId, boolean doctorOfTheWard, CancelCareTaskRequest request) {
         CareTask task = lockOrThrow(publicId);
 
         boolean isCreatorOrAssigned = callerId.equals(task.getCreatedBy())
                 || callerId.equals(task.getAssignedNurseId());
-        if (!isCreatorOrAssigned) {
-            throw new InvalidTaskStateException("Only the creator or assigned nurse may cancel this task");
+        boolean stopsAnOrder = doctorOfTheWard && task.getOrigin() == CareTaskOrigin.DOCTOR_ORDER;
+        if (!isCreatorOrAssigned && !stopsAnOrder) {
+            throw new InvalidTaskStateException("Only the creator, the assigned nurse or, for an order, a doctor of this ward may cancel this task");
         }
-        if (task.getStatus() == CareTaskStatus.COMPLETED || task.getStatus() == CareTaskStatus.CANCELLED) {
-            throw new InvalidTaskStateException("Cannot cancel a task in state " + task.getStatus());
-        }
+        requireOpen(task, "cancel");
 
         boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.CANCELLED);
         task.setCancelledBy(callerId);
         task.setCancellationReason(request.reason());
+        task.setCancelledAt(Instant.now());
         careTaskRepository.save(task);
         wrote("CANCEL", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
         if (hadGoneOverdue) publishTaskCancelled(task, callerId);
+        tellTheOrderingDoctor(task, callerId, "CANCELLED", task.getCancelledAt());
         return toResponse(task);
     }
 
@@ -275,21 +300,148 @@ public class CareTaskService {
         if (!nurseId.equals(task.getAssignedNurseId())) {
             throw new InvalidRefusalException("Only the assigned nurse may refuse this task");
         }
-        if (task.getStatus() != CareTaskStatus.PENDING && task.getStatus() != CareTaskStatus.IN_PROGRESS) {
-            throw new InvalidTaskStateException("Cannot refuse a task in state " + task.getStatus());
-        }
+        requireOpen(task, "refuse");
+        boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
 
         task.setStatus(CareTaskStatus.REFUSED);
         task.setRefusedBy(nurseId);
         task.setRefusalReason(request.reason());
+        task.setRefusalKind(request.kind() == null ? RefusalKind.UNSAFE : request.kind());
         task.setRefusedAt(Instant.now());
         careTaskRepository.save(task);
         wrote("REFUSE", task);
         overdueScheduler.removeAfterCommit(task.getPublicId());
 
-        // TODO: route through the Alert mechanism (§7.3-style guaranteed-acknowledgement pattern)
-        // to notify the ordering doctor — parked, same as PATIENT_EMERGENCY_DECLARED notification hooks
+        if (hadGoneOverdue) publishTaskCancelled(task, nurseId); // closes the alert that it is late
+        tellTheOrderingDoctor(task, nurseId, "REFUSED", task.getRefusedAt());
+        return toResponse(task);
+    }
 
+    // Ids only: the doctor reads the reason in the medication log. Unlike the other events it must not be lost in silence,
+    // so a failure here undoes the refusal.
+    private void tellTheOrderingDoctor(CareTask task, UUID actor, String outcome, Instant at) {
+        if (actor.equals(task.getCreatedBy()) || !medicationRule.isMedication(task)) return;
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("taskPublicId", task.getPublicId().toString());
+        payload.put("patientId", task.getPatientId().toString());
+        payload.put("wardId", task.getWardId() != null ? task.getWardId().toString() : null);
+        payload.put("prescribedBy", task.getCreatedBy().toString());
+        payload.put("outcome", outcome);
+        payload.put("refusalKind", task.getRefusalKind() == null ? null : task.getRefusalKind().name());
+        payload.put("actor", actor.toString());
+        payload.put("occurredAt", at.toString());
+        OutboxEvent event = new OutboxEvent();
+        event.setIdempotencyKey("medication-not-given-" + task.getId());
+        event.setEventType("MEDICATION_NOT_GIVEN");
+        event.setStatus(OutboxStatus.PENDING);
+        try {
+            event.setPayload(objectMapper.writeValueAsString(payload));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not serialise MEDICATION_NOT_GIVEN", e);
+        }
+        event.setAttempts(0);
+        event.setNextRetryAt(Instant.now());
+        outboxEventRepository.save(event);
+    }
+
+    private static void requireOpen(CareTask task, String action) {
+        if (!CareTaskQueryService.OPEN_OR_OVERDUE.contains(task.getStatus())) {
+            throw new InvalidTaskStateException("Cannot " + action + " a task in state " + task.getStatus());
+        }
+    }
+
+    public record Ordered(CareTaskResponse order, boolean created) {}
+
+    /** The order and its medicine are saved together, once per key, however often the request arrives. */
+    @Transactional
+    public Ordered orderMedicine(UUID doctorId, OrderMedicineRequest request) {
+        if (!request.deadline().isAfter(request.windowStart())) {
+            throw new BadRequestException("The deadline must be after the start of the window");
+        }
+        Optional<CareTask> first = careTaskRepository.findByCreatedByAndOrderKey(doctorId, request.idempotencyKey());
+        if (first.isPresent()) return repeated(first.get(), request);
+        TaskTypeDefinition type = taskTypeDefinitionRepository.findById(request.taskTypeId())
+                .orElseThrow(() -> new TaskTypeNotFoundException("No task type with that id"));
+        UUID ward = patientLookupClient.wardOf(request.patientId());
+        // The same request twice at the same time: the second waits here, and then finds the first one's order.
+        boolean discharged = patientGate.lockAndCheckDischarged(request.patientId());
+        first = careTaskRepository.findByCreatedByAndOrderKey(doctorId, request.idempotencyKey());
+        if (first.isPresent()) return repeated(first.get(), request);
+        if (discharged) throw new PatientDischargedException("This patient has been discharged: no medicine can be ordered");
+
+        CareTask task = new CareTask();
+        task.setPatientId(request.patientId());
+        task.setWardId(ward);
+        task.setType(type);
+        task.setPriority(request.priorityLevel() == null ? type.getDefaultPriority() : request.priorityLevel().toInt());
+        task.setOrigin(CareTaskOrigin.DOCTOR_ORDER);
+        task.setAssignedNurseId(request.assignedNurseId());
+        task.setWindowStart(request.windowStart());
+        task.setDeadline(request.deadline());
+        task.setCreatedBy(doctorId);
+        task.setOrderKey(request.idempotencyKey());
+        task.setUndoWindowExpiresAt(Instant.now().plus(UNDO_WINDOW));
+        careTaskRepository.save(task);
+        MedicationDetails medicine = MedicationDetailsService.details(task, request.medication());
+        medicationDetails.save(medicine);
+        wrote("ORDER_MEDICINE", task);
+        overdueScheduler.scheduleAfterCommit(task.getPublicId(), task.getDeadline());
+        return new Ordered(toResponse(task, medicine), true);
+    }
+
+    private Ordered repeated(CareTask task, OrderMedicineRequest request) {
+        MedicationDetails d = medicationRule.medicationDetails(task).orElse(null);
+        var asked = request.medication();
+        boolean same = d != null && task.getPatientId().equals(request.patientId()) && d.getDrugName().equals(asked.drugName())
+                && d.getAmount().compareTo(asked.amount()) == 0 && d.getUnit() == asked.unit() && d.getRoute() == asked.route();
+        if (!same) throw new InvalidTaskStateException("This idempotencyKey belongs to another order");
+        return new Ordered(toResponse(task, d), false);
+    }
+
+    /** Whose it is now, null for the ward pool. */
+    public UUID holderOf(UUID publicId) {
+        List<UUID> row = careTaskRepository.findAssignedNurseId(publicId);
+        if (row.isEmpty()) throw new CareTaskNotFoundException("No care task with that public id");
+        return row.get(0);
+    }
+
+    /**
+     * A task somebody has started stays with them while they are on duty: moving a dose that is being given could double it.
+     * Once they have gone home it can move, and the next nurse is told when it was started.
+     *
+     * @param holder who had it when ward-service was asked; if that changed since, nothing happens
+     */
+    @Transactional
+    public CareTaskResponse move(UUID publicId, UUID holder, boolean holderOnDuty, UUID toNurse, UUID chargeNurse) {
+        CareTask task = lockOrThrow(publicId);
+        requireOpen(task, "move");
+        if (!Objects.equals(holder, task.getAssignedNurseId())) {
+            throw new TaskAlreadyClaimedException("Another nurse took this task just now. Look again before you move it");
+        }
+        if (toNurse.equals(holder)) throw new InvalidTaskStateException("This nurse has the task already");
+        boolean started = task.getStatus() == CareTaskStatus.IN_PROGRESS || task.getStartedAt() != null;
+        if (started && holderOnDuty) {
+            throw new InvalidTaskStateException("The nurse who started this task is still on duty: ask them, it may be half done");
+        }
+        CareTaskMove move = new CareTaskMove();
+        move.setTaskPublicId(publicId);
+        move.setFromNurseId(holder);
+        move.setToNurseId(toNurse);
+        move.setMovedBy(chargeNurse);
+        move.setMovedAt(Instant.now());
+        move.setWasStartedAt(task.getStartedAt());
+        moves.save(move);
+        if (holder != null) {
+            task.setPreviousNurseId(holder);
+            // Kept from an earlier move too: that dose may still have been given.
+            if (task.getStartedAt() != null) task.setPreviousStartedAt(task.getStartedAt());
+        }
+        task.setAssignedNurseId(toNurse);
+        task.setStartedAt(null);
+        task.setStartedBy(null);
+        if (task.getStatus() == CareTaskStatus.IN_PROGRESS) task.setStatus(CareTaskStatus.PENDING);
+        careTaskRepository.save(task);
+        wrote("MOVE", task);
         return toResponse(task);
     }
 
@@ -320,6 +472,10 @@ public class CareTaskService {
     }
 
     public CareTaskResponse toResponse(CareTask task) {
+        return toResponse(task, medicationRule.medicationDetails(task).orElse(null));
+    }
+
+    public CareTaskResponse toResponse(CareTask task, MedicationDetails medicine) {
         return new CareTaskResponse(
                 task.getPublicId(), task.getPatientId(), task.getType().getName(),
                 task.getPriority(), task.getOrigin(), task.getCarePlanId(),
@@ -327,7 +483,10 @@ public class CareTaskService {
                 task.getStatus(), task.getCreatedBy(), task.getUndoWindowExpiresAt(),
                 task.getCarePlanPublicId(), task.getWardId(), task.getCreatedAt(), task.getCompletedAt(),
                 CareTaskQueryService.isOverdueDerived(task, Instant.now()), task.getType().getId(),
-                PriorityLevel.fromInt(task.getPriority()), task.getOverdueAt(), task.getCancellationReason()
+                PriorityLevel.fromInt(task.getPriority()), task.getOverdueAt(), task.getCancellationReason(),
+                task.getStartedAt(), task.getStartedBy(), OrderedMedicine.of(medicine),
+                task.getRefusalKind(), task.getRefusalReason(), task.getRefusedBy(), task.getRefusedAt(),
+                task.getCancelledBy(), task.getCancelledAt(), task.getPreviousNurseId(), task.getPreviousStartedAt()
         );
     }
 }

@@ -24,7 +24,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-// OVERDUE keeps the work deliverable: it can be claimed and completed; refuse is unchanged (PENDING/IN_PROGRESS only).
+// OVERDUE keeps the work deliverable: it can be claimed and completed; a late order can also be refused.
 class CareTaskOverdueTransitionsTest {
 
     private final CareTaskRepository tasks = mock(CareTaskRepository.class);
@@ -32,7 +32,7 @@ class CareTaskOverdueTransitionsTest {
     private final MedicationDetailsRepository details = mock(MedicationDetailsRepository.class);
     private final OverdueScheduler scheduler = mock(OverdueScheduler.class);
     private final CareTaskService service = new CareTaskService(tasks, mock(TaskTypeDefinitionRepository.class), outbox,
-            mock(CarePlanRepository.class), mock(PatientLookupClient.class), new ObjectMapper(), new MedicationRule(details), scheduler, mock(PatientGate.class), mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
+            mock(CarePlanRepository.class), mock(PatientLookupClient.class), new ObjectMapper(), new MedicationRule(details), scheduler, mock(PatientGate.class), mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class), mock(MedicationDetailsRepository.class), mock(com.dayo.careround.caretaskservice.data.repositories.CareTaskMoveRepository.class));
 
     private CareTask overdue(UUID assignee) {
         CareTask t = new CareTask();
@@ -127,11 +127,12 @@ class CareTaskOverdueTransitionsTest {
     }
 
     @Test
-    void refuseOfAnOverdueTaskIsUnchanged() {
+    void anOverdueTaskCanBeRefusedAndLeavesTheTimer() {
         UUID nurse = UUID.randomUUID();
         CareTask t = overdue(nurse);
-        assertThrows(InvalidTaskStateException.class,
-                () -> service.refuse(t.getPublicId(), nurse, new RefuseCareTaskRequest("unsafe")));
+        service.refuse(t.getPublicId(), nurse, new RefuseCareTaskRequest("unsafe", null));
+        assertEquals(CareTaskStatus.REFUSED, t.getStatus());
+        verify(scheduler).removeAfterCommit(t.getPublicId());
     }
 
     @Test
