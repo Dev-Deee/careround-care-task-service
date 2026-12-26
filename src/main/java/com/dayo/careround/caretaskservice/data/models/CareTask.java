@@ -110,6 +110,10 @@ public class CareTask {
     @Column(updatable = false)
     private UUID orderKey;
 
+    // What that request asked for, so that the same key with another dose, time or nurse is refused.
+    @Column(updatable = false, length = 64)
+    private String orderHash;
+
     // The last nurse a charge nurse took it from, and when that nurse had started it. All moves: care_task_moves.
     @Column
     private UUID previousNurseId;

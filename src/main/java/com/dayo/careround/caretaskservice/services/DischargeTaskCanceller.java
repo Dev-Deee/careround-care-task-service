@@ -65,6 +65,7 @@ public class DischargeTaskCanceller {
             task.setStatus(CareTaskStatus.CANCELLED);
             task.setCancelledBy(SYSTEM_ACTOR);
             task.setCancellationReason(REASON);
+            task.setCancelledAt(Instant.now());
             careTaskRepository.save(task);
             access.wrote("CANCEL", "CARE_TASK", task.getPublicId(), patientId);
             overdueScheduler.removeAfterCommit(task.getPublicId());

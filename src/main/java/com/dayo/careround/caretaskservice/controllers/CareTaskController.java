@@ -194,7 +194,8 @@ public class CareTaskController {
         UUID patientId = careTaskService.patientOf(publicId);
         UUID ward = wards.wardOf(patientId);
         access.open(patientId, ward);
-        boolean doctorOfTheWard = "DOCTOR".equals(principal.role()) && ward != null && ward.equals(principal.assignedWardId());
+        UUID known = ward == null ? careTaskService.storedWardOf(publicId) : ward; // an unsafe order can be stopped during an outage too
+        boolean doctorOfTheWard = "DOCTOR".equals(principal.role()) && known != null && known.equals(principal.assignedWardId());
         return ResponseEntity.ok(careTaskService.cancel(publicId, principal.userId(), doctorOfTheWard, request));
     }
 

@@ -228,14 +228,23 @@ class TaskSafetyTest {
     void theSameKeyNeverMakesASecondDose() {
         UUID key = UUID.randomUUID();
         when(types.findById(any())).thenReturn(Optional.of(new TaskTypeDefinition()));
+        OrderMedicineRequest request = order(key, "Drug");
+        task.setOrderHash(request.fingerprint());
         // Not there at first, there once the patient's lock is held: two equal requests at the same time.
         when(tasks.findByCreatedByAndOrderKey(doctor, key)).thenReturn(Optional.empty(), Optional.of(task));
         when(gate.lockAndCheckDischarged(any())).thenReturn(true); // even if the patient went home in between
-        assertThat(service.orderMedicine(doctor, order(key, "Drug")).created()).isFalse();
-        assertThat(service.orderMedicine(doctor, order(key, "Drug")).order().publicId()).isEqualTo(task.getPublicId());
+        assertThat(service.orderMedicine(doctor, request).created()).isFalse();
+        assertThat(service.orderMedicine(doctor, request).order().publicId()).isEqualTo(task.getPublicId());
         assertThatThrownBy(() -> service.orderMedicine(doctor, order(key, "Another"))).isInstanceOf(InvalidTaskStateException.class);
         verify(tasks, never()).save(any());
         verify(details, never()).save(any());
+    }
+
+    @Test
+    void aStartedTaskCannotBeUndone() {
+        service.claimOrStart(task.getPublicId(), nurse);
+        assertThatThrownBy(() -> service.retract(task.getPublicId(), doctor)).isInstanceOf(InvalidTaskStateException.class);
+        assertThat(task.getStatus()).isEqualTo(CareTaskStatus.IN_PROGRESS);
     }
 
     @Test

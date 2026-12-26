@@ -23,7 +23,7 @@ public class MedicationDetails {
     @Column(nullable = false)
     private String drugName;
 
-    @Column(nullable = false)
+    @Column(nullable = false, precision = 38, scale = 4)
     private BigDecimal amount;
 
     @Enumerated(EnumType.STRING)
@@ -40,6 +40,6 @@ public class MedicationDetails {
     @Column
     private String instructions;
 
-    @Column
+    @Column(precision = 38, scale = 4)
     private BigDecimal actualAmountGiven;
 }

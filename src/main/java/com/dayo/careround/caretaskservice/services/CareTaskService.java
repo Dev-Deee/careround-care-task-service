@@ -131,6 +131,9 @@ public class CareTaskService {
         }
 
         requireOpen(task, "undo");
+        if (task.getStatus() == CareTaskStatus.IN_PROGRESS || task.getStartedAt() != null) {
+            throw new InvalidTaskStateException("A nurse has started this already: cancel it with a reason instead");
+        }
         boolean hadGoneOverdue = task.getStatus() == CareTaskStatus.OVERDUE;
         task.setStatus(CareTaskStatus.RETRACTED);
         careTaskRepository.save(task);
@@ -380,6 +383,7 @@ public class CareTaskService {
         task.setDeadline(request.deadline());
         task.setCreatedBy(doctorId);
         task.setOrderKey(request.idempotencyKey());
+        task.setOrderHash(request.fingerprint());
         task.setUndoWindowExpiresAt(Instant.now().plus(UNDO_WINDOW));
         careTaskRepository.save(task);
         MedicationDetails medicine = MedicationDetailsService.details(task, request.medication());
@@ -390,12 +394,16 @@ public class CareTaskService {
     }
 
     private Ordered repeated(CareTask task, OrderMedicineRequest request) {
+        if (!request.fingerprint().equals(task.getOrderHash())) {
+            throw new InvalidTaskStateException("This order was saved already, with other details. Look at the patient's orders before you order again");
+        }
         MedicationDetails d = medicationRule.medicationDetails(task).orElse(null);
-        var asked = request.medication();
-        boolean same = d != null && task.getPatientId().equals(request.patientId()) && d.getDrugName().equals(asked.drugName())
-                && d.getAmount().compareTo(asked.amount()) == 0 && d.getUnit() == asked.unit() && d.getRoute() == asked.route();
-        if (!same) throw new InvalidTaskStateException("This idempotencyKey belongs to another order");
         return new Ordered(toResponse(task, d), false);
+    }
+
+    /** The ward stored with the task, for when patient-service does not answer. */
+    public UUID storedWardOf(UUID publicId) {
+        return careTaskRepository.findByPublicId(publicId).map(CareTask::getWardId).orElse(null);
     }
 
     /** Whose it is now, null for the ward pool. */
