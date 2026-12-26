@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package careround.ward;
+
+option java_package = "com.dayo.careround.wardservice.grpc";
+option java_multiple_files = true;
+
+// Served by ward-service (gRPC port 9093) for auth-service (EndDuty) and care-task-service (GetDuty).
+service StaffDutyService {
+  // Clocks the person out, whatever the staffing. Changes nothing while they hold charge: someone else must get that first.
+  rpc EndDuty (EndDutyRequest) returns (EndDutyResponse);
+  // Who of these people is clocked in now, and where. For care-task-service, before a task moves to another nurse.
+  rpc GetDuty (GetDutyRequest) returns (GetDutyResponse);
+}
+
+message EndDutyRequest {
+  string staff_id = 1;
+  string admin_id = 2; // who switches the account off, for the audit log
+  bool again = 3;      // asked a second time, after the account is off: recorded only if something changed
+}
+
+message EndDutyResponse {
+  bool ended = 1;                    // false: charge_ward_ids names the wards
+  repeated string charge_ward_ids = 2;
+}
+
+message GetDutyRequest {
+  repeated string staff_ids = 1;
+}
+
+message GetDutyResponse {
+  repeated Duty on_duty = 1; // people who are not clocked in are left out
+}
+
+message Duty {
+  string staff_id = 1;
+  string ward_id = 2;
+  string role = 3; // NURSE or DOCTOR
+}

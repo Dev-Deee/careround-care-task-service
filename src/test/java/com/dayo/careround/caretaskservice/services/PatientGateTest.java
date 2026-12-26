@@ -44,7 +44,7 @@ class PatientGateTest {
     private final CarePlanTaskGenerator generator = new CarePlanTaskGenerator(plans, tasks, patients, gate, scheduler, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
     private final CarePlanService planService = new CarePlanService(generator, gate, plans, protocols, patients, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
     private final CareTaskService taskService = new CareTaskService(tasks, types, mock(OutboxEventRepository.class), plans, patients,
-            new ObjectMapper(), new MedicationRule(mock(MedicationDetailsRepository.class)), scheduler, gate, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class));
+            new ObjectMapper(), new MedicationRule(mock(MedicationDetailsRepository.class)), scheduler, gate, mock(com.dayo.careround.caretaskservice.audit.PatientAccess.class), mock(MedicationDetailsRepository.class), mock(com.dayo.careround.caretaskservice.data.repositories.CareTaskMoveRepository.class));
     private final UUID patient = UUID.randomUUID(), nurse = UUID.randomUUID(), ward = UUID.randomUUID();
     private final TaskTypeDefinition type = new TaskTypeDefinition();
     private final CareProtocol protocol = new CareProtocol();
@@ -214,9 +214,9 @@ class PatientGateTest {
         t.setUndoWindowExpiresAt(Instant.now().plusSeconds(10));
         when(tasks.findForUpdateByPublicId(t.getPublicId())).thenReturn(Optional.of(t));
 
-        assertThatThrownBy(() -> taskService.refuse(t.getPublicId(), nurse, new RefuseCareTaskRequest("unsafe"))).isInstanceOf(InvalidTaskStateException.class);
+        assertThatThrownBy(() -> taskService.refuse(t.getPublicId(), nurse, new RefuseCareTaskRequest("unsafe", null))).isInstanceOf(InvalidTaskStateException.class);
         assertThatThrownBy(() -> taskService.cancel(t.getPublicId(), nurse, new CancelCareTaskRequest("no longer needed"))).isInstanceOf(InvalidTaskStateException.class);
-        taskService.retract(t.getPublicId(), nurse);
+        assertThatThrownBy(() -> taskService.retract(t.getPublicId(), nurse)).isInstanceOf(InvalidTaskStateException.class);
 
         verify(tasks, times(3)).findForUpdateByPublicId(t.getPublicId());
         verify(tasks, never()).findByPublicId(any());

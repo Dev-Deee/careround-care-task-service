@@ -63,6 +63,12 @@ public interface CareTaskRepository extends JpaRepository<CareTask, UUID>, JpaSp
     Page<CareTask> findMedicationOrders(@Param("patientId") UUID patientId, @Param("createdBy") UUID createdBy,
                                         Pageable pageable);
 
+    Optional<CareTask> findByCreatedByAndOrderKey(UUID createdBy, UUID orderKey);
+
+    // One row: { assigned nurse }, which may be null.
+    @Query("select t.assignedNurseId from CareTask t where t.publicId = :publicId")
+    List<UUID> findAssignedNurseId(@Param("publicId") UUID publicId);
+
     // The id only, so that the entity is not loaded before its row is locked.
     @Query("select t.patientId from CareTask t where t.publicId = :publicId")
     Optional<UUID> findPatientIdByPublicId(@Param("publicId") UUID publicId);

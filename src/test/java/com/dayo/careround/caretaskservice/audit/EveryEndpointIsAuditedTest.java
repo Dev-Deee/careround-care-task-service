@@ -34,6 +34,8 @@ class EveryEndpointIsAuditedTest {
             "CareTaskController.complete",
             "CareTaskController.cancel",
             "CareTaskController.refuse",
+            "CareTaskController.move",
+            "CareTaskController.orderMedicine",
             "CarePlanController.create",
             "CarePlanController.getByPublicId",
             "CarePlanController.deactivate",

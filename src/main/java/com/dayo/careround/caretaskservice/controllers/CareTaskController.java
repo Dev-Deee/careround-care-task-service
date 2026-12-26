@@ -1,5 +1,8 @@
 package com.dayo.careround.caretaskservice.controllers;
 
+import com.dayo.careround.caretaskservice.services.TaskMoveService;
+import com.dayo.careround.caretaskservice.dto.request.OrderMedicineRequest;
+import com.dayo.careround.caretaskservice.dto.request.MoveCareTaskRequest;
 import com.dayo.careround.caretaskservice.audit.PatientAccess;
 import com.dayo.careround.caretaskservice.audit.PatientWards;
 import java.util.LinkedHashMap;
@@ -38,6 +41,7 @@ public class CareTaskController {
     private final CareTaskService careTaskService;
     private final CareTaskQueryService careTaskQueryService;
     private final ChargeVerificationClient chargeVerificationClient;
+    private final TaskMoveService taskMoveService;
     private final PatientAccess access;
     private final PatientWards wards;
 
@@ -111,6 +115,30 @@ public class CareTaskController {
                 .body(careTaskService.create(principal.userId(), principal.role(), request));
     }
 
+    // The task and its medicine in one request. 201 for a new order, 200 with the first order when the key was used already.
+    @PostMapping("/medication-orders")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public ResponseEntity<CareTaskResponse> orderMedicine(
+            @Valid @RequestBody OrderMedicineRequest request,
+            @AuthenticationPrincipal CareRoundPrincipal principal) {
+        open(request.patientId());
+        CareTaskService.Ordered ordered = careTaskService.orderMedicine(principal.userId(), request);
+        return ResponseEntity.status(ordered.created() ? HttpStatus.CREATED : HttpStatus.OK).body(ordered.order());
+    }
+
+    // The ward's charge nurse gives a task to another nurse who is clocked in there (FR-2.5).
+    @PostMapping("/{publicId}/move")
+    @PreAuthorize("hasRole('NURSE')")
+    public ResponseEntity<CareTaskResponse> move(
+            @PathVariable UUID publicId,
+            @Valid @RequestBody MoveCareTaskRequest request,
+            @AuthenticationPrincipal CareRoundPrincipal principal) {
+        UUID patientId = careTaskService.patientOf(publicId);
+        UUID ward = wards.wardOf(patientId);
+        access.open(patientId, ward);
+        return ResponseEntity.ok(taskMoveService.move(publicId, ward, request.nurseId(), principal.userId()));
+    }
+
     // Prescriber view (FR-12.4): the calling doctor's own medication orders for a patient, with administration status.
     @GetMapping("/medication-log")
     @PreAuthorize("hasRole('DOCTOR')")
@@ -163,8 +191,12 @@ public class CareTaskController {
             @PathVariable UUID publicId,
             @Valid @RequestBody CancelCareTaskRequest request,
             @AuthenticationPrincipal CareRoundPrincipal principal) {
-        open(careTaskService.patientOf(publicId));
-        return ResponseEntity.ok(careTaskService.cancel(publicId, principal.userId(), request));
+        UUID patientId = careTaskService.patientOf(publicId);
+        UUID ward = wards.wardOf(patientId);
+        access.open(patientId, ward);
+        UUID known = ward == null ? careTaskService.storedWardOf(publicId) : ward; // an unsafe order can be stopped during an outage too
+        boolean doctorOfTheWard = "DOCTOR".equals(principal.role()) && known != null && known.equals(principal.assignedWardId());
+        return ResponseEntity.ok(careTaskService.cancel(publicId, principal.userId(), doctorOfTheWard, request));
     }
 
     @PostMapping("/{publicId}/refuse")

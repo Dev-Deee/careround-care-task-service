@@ -26,7 +26,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.UUID;
@@ -52,7 +52,7 @@ public class CareTaskQueryService {
 
     @Transactional(readOnly = true)
     // Mapped inside the transaction: the task type is lazy.
-    public <T> PageResponse<T> list(Filter f, Integer page, Integer size, Function<CareTask, T> mapper) {
+    public <T> PageResponse<T> list(Filter f, Integer page, Integer size, BiFunction<CareTask, MedicationDetails, T> mapper) {
         if (f.wardId() == null && f.patientId() == null && f.assignedNurseId() == null) {
             throw new BadRequestException("Give at least one of wardId, patientId, assignedNurseId or mine=true");
         }
@@ -85,7 +85,14 @@ public class CareTaskQueryService {
         };
         Pageable pageable = PageRequest.of(page == null ? 0 : Math.max(page, 0),
                 size == null ? DEFAULT_SIZE : Math.min(Math.max(size, 1), MAX_SIZE), ORDER);
-        return PageResponse.of(careTaskRepository.findAll(spec, pageable), mapper);
+        Page<CareTask> tasks = careTaskRepository.findAll(spec, pageable);
+        Map<UUID, MedicationDetails> details = detailsOf(tasks);
+        return PageResponse.of(tasks, t -> mapper.apply(t, details.get(t.getId())));
+    }
+
+    private Map<UUID, MedicationDetails> detailsOf(Page<CareTask> tasks) {
+        return medicationDetailsRepository.findByCareTaskIdIn(tasks.map(CareTask::getId).getContent()).stream()
+                .collect(Collectors.toMap(MedicationDetails::getCareTaskId, d -> d));
     }
 
     // The prescriber view: the caller's own medication orders for one patient, newest deadline first.
@@ -95,9 +102,7 @@ public class CareTaskQueryService {
                 size == null ? DEFAULT_SIZE : Math.min(Math.max(size, 1), MAX_SIZE),
                 Sort.by(Sort.Order.desc("deadline"), Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
         Page<CareTask> tasks = careTaskRepository.findMedicationOrders(patientId, doctorId, pageable);
-        Map<UUID, MedicationDetails> details = medicationDetailsRepository
-                .findByCareTaskIdIn(tasks.map(CareTask::getId).getContent()).stream()
-                .collect(Collectors.toMap(MedicationDetails::getCareTaskId, d -> d));
+        Map<UUID, MedicationDetails> details = detailsOf(tasks);
         Instant now = Instant.now();
         return PageResponse.of(tasks, t -> {
             MedicationDetails d = details.get(t.getId());
@@ -105,7 +110,9 @@ public class CareTaskQueryService {
             return new MedicationLogEntryResponse(t.getPublicId(), t.getPatientId(), t.getWardId(),
                     d.getDrugName(), d.getAmount(), d.getUnit(), d.getRoute(), d.getFrequency(), d.getInstructions(),
                     d.getActualAmountGiven(), t.getStatus(), t.getWindowStart(), t.getDeadline(), t.getCreatedAt(),
-                    given ? t.getCompletedAt() : null, given ? t.getAssignedNurseId() : null, isOverdueDerived(t, now));
+                    given ? t.getCompletedAt() : null, given ? t.getAssignedNurseId() : null, isOverdueDerived(t, now),
+                    t.getRefusalKind(), t.getRefusalReason(), t.getRefusedBy(), t.getRefusedAt(),
+                    t.getCancellationReason(), t.getCancelledBy(), t.getCancelledAt(), t.getStartedAt());
         });
     }
 

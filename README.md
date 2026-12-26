@@ -23,7 +23,11 @@ and return `{items, page, size, total}`. Malformed ids/enums/instants → 400.
 | Endpoint | Who | Notes |
 |---|---|---|
 | `GET /api/v1/care-tasks?wardId&patientId&assignedNurseId&mine&unassigned&status&priorityLevel&priority&overdueDerived&page&size` | any authenticated | At least one of `wardId`, `patientId`, `assignedNurseId`, `mine=true` (400 otherwise). `mine=true` = assigned to the caller. `RETRACTED` only with `status=RETRACTED`. Sort `deadline` asc, `createdAt`, `id`. |
-| `GET /api/v1/care-tasks/medication-log?patientId&page&size` | DOCTOR | The caller's own medication orders (tasks with medication details) for the patient: drug/dose/route, `status`, `administeredAt` (= `completedAt`), `administeredByNurseId`, `overdueDerived`. Sort `deadline` desc. |
+| `POST /api/v1/care-tasks/medication-orders` | DOCTOR | `{idempotencyKey, patientId, taskTypeId, priorityLevel?, assignedNurseId?, windowStart, deadline, medication: {drugName, amount, unit, route, frequency, instructions?}}`. The task and its medicine are saved together. 201; the same key again: 200 with the first order, never a second one; the same key for another medicine or patient: 409. |
+| `POST /api/v1/care-tasks/{id}/move` | NURSE in charge of the ward (checked live) | `{nurseId}`: a nurse clocked in on the ward (else 409). Any open task, except one that was started by a nurse who is still clocked in (409: it may be half done). `previousNurseId` and `previousStartedAt` say who had it; every move is kept in `care_task_moves`. |
+| `POST /api/v1/care-tasks/{id}/refuse` | the assigned NURSE | `{reason, kind}`, `kind` = `PATIENT_REFUSED` or `UNSAFE` (default). Also an `OVERDUE` order. |
+| `POST /api/v1/care-tasks/{id}/cancel` | creator, assigned nurse, or for a doctor's order any DOCTOR of the patient's ward | `{reason}`. Open tasks only. |
+| `GET /api/v1/care-tasks/medication-log?patientId&page&size` | DOCTOR | The caller's own medication orders (tasks with medication details) for the patient: drug/dose/route, `status`, `administeredAt` (= `completedAt`), `administeredByNurseId`, `overdueDerived`, `startedAt`, and why it was not given (`refusalKind`, `refusalReason`, `cancellationReason`, who and when). Sort `deadline` desc. |
 | `GET /api/v1/care-tasks/stats?wardId&from&to` | ADMIN, or the ward's active charge nurse | `from`/`to` ISO instants, defaults `now − 24h` / `now + 24h` (so tasks due later today count), `from < to`. `total`, `byStatus`, `byPriority`, `completionRate` (COMPLETED / total, null if 0) cover tasks with `deadline` in `[from, to)`, RETRACTED excluded. `overdueDerived` and `oldestOverdueAgeSeconds` are the ward's *current* open-and-late tasks, regardless of window. Other roles / non-charge nurses 403; ward-service down 503 for nurses (admins are not checked). |
 
 **Derived overdue.** `overdueDerived` = status `OVERDUE`, or `PENDING`/`IN_PROGRESS` with `deadline < now` (a
@@ -124,8 +128,7 @@ high"). Nothing forces it. `MEDICATION_OVERDUE` does not depend on priority.
   INFO (first run against old data).
 - **Transitions.** Only `PENDING → OVERDUE` and `IN_PROGRESS → OVERDUE`. An `OVERDUE` task can still be started
   (claimed if unassigned; it **stays** `OVERDUE`) and completed by its assigned nurse; late medication still
-  publishes `MEDICATION_ADMINISTERED`. Cancel is unchanged (allowed); refuse is unchanged (`PENDING`/`IN_PROGRESS`
-  only, so an `OVERDUE` task cannot be refused). `GetPendingTaskIds` (round-service's acknowledge gate) includes
+  publishes `MEDICATION_ADMINISTERED`. Cancel is unchanged (allowed); a late order can also be refused, which publishes `TASK_CANCELLED` so that its alert closes. `GetPendingTaskIds` (round-service's acknowledge gate) includes
   `OVERDUE` tasks.
 
 **Events** (outbox, same transaction as the flip; Kafka record key = idempotency key):
@@ -135,7 +138,8 @@ high"). Nothing forces it. `MEDICATION_OVERDUE` does not depend on priority.
 | `MEDICATION_OVERDUE` | the task is medication | `medication-overdue-{taskId}` | `taskPublicId, patientId, wardId (nullable), prescribedBy, priority (level), deadline, occurredAt` |
 | `TASK_OVERDUE` | not medication and `priorityLevel = HIGH` | `task-overdue-{taskId}` | `taskPublicId, patientId, wardId, type (task type name), priority, deadline, occurredAt` |
 | `TASK_COMPLETED` | a task that had gone `OVERDUE` (medication or not) completes; never for a task completed on time | `task-completed-{taskId}` | `taskPublicId, patientId, wardId (nullable), completedBy, occurredAt` (= `completedAt`) |
-| `TASK_CANCELLED` | a task that had gone `OVERDUE` is cancelled or retracted by a person; never for a task cancelled on time, nor by a discharge (`PATIENT_DISCHARGED` covers that) | `task-cancelled-{taskId}` | `taskPublicId, patientId, wardId (nullable), cancelledBy, occurredAt` |
+| `MEDICATION_NOT_GIVEN` | a medicine is refused, or cancelled by someone other than the doctor who ordered it | `medication-not-given-{taskId}` | `taskPublicId, patientId, wardId (nullable), prescribedBy, outcome (REFUSED or CANCELLED), refusalKind (nullable), actor, occurredAt`; never the reason |
+| `TASK_CANCELLED` | a task that had gone `OVERDUE` is cancelled, refused or retracted by a person; never for a task cancelled on time, nor by a discharge (`PATIENT_DISCHARGED` covers that) | `task-cancelled-{taskId}` | `taskPublicId, patientId, wardId (nullable), cancelledBy, occurredAt` |
 | — | anything else | — | none: passive dashboard flag only (FR-2.7) |
 | `MEDICATION_ADMINISTERED` (existing) | a medication task completes | `medication-administered-{taskId}` | unchanged, plus `wardId` and `occurredAt` (= `completedAt`) |
 
@@ -207,3 +211,8 @@ has to run `infra/full/audit-user.sql` from the gateway repository: without it t
 
 
 Clients reach the REST API through the gateway on `http://localhost:8080`; the service port also works directly.
+
+## Who is doing a task
+
+`startedAt` and `startedBy` are set by `/start`, also on an `OVERDUE` task, which keeps its status: a late dose that somebody is giving
+already can be told from one that nobody has touched. Every task answer carries `medication` (null for other tasks).

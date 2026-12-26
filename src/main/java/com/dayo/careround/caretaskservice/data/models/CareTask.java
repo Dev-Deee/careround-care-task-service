@@ -1,5 +1,6 @@
 package com.dayo.careround.caretaskservice.data.models;
 
+import com.dayo.careround.caretaskservice.data.models.enums.RefusalKind;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskOrigin;
 import com.dayo.careround.caretaskservice.data.models.enums.CareTaskStatus;
 import jakarta.persistence.*;
@@ -90,4 +91,33 @@ public class CareTask {
 
     @Column
     private Instant refusedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column
+    private RefusalKind refusalKind;
+
+    @Column
+    private Instant cancelledAt;
+
+    // Set on start, also when the task is OVERDUE and stays so: someone is giving this dose already.
+    @Column
+    private Instant startedAt;
+
+    @Column
+    private UUID startedBy;
+
+    // The key of the request that ordered it: a repeated request finds this order instead of making a second one.
+    @Column(updatable = false)
+    private UUID orderKey;
+
+    // What that request asked for, so that the same key with another dose, time or nurse is refused.
+    @Column(updatable = false, length = 64)
+    private String orderHash;
+
+    // The last nurse a charge nurse took it from, and when that nurse had started it. All moves: care_task_moves.
+    @Column
+    private UUID previousNurseId;
+
+    @Column
+    private Instant previousStartedAt;
 }

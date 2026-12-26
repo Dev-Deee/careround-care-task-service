@@ -51,6 +51,13 @@ public class MedicationDetailsService {
             throw new MedicationDetailsAlreadyExistException("Medication details already attached to this task");
         }
 
+        MedicationDetails details = details(task, request);
+        medicationDetailsRepository.save(details);
+        access.wrote("ATTACH_MEDICATION", "CARE_TASK", careTaskPublicId, task.getPatientId());
+        return toResponse(details, task);
+    }
+
+    static MedicationDetails details(CareTask task, AttachMedicationDetailsRequest request) {
         MedicationDetails details = new MedicationDetails();
         details.setCareTaskId(task.getId());
         details.setDrugName(request.drugName());
@@ -59,10 +66,7 @@ public class MedicationDetailsService {
         details.setRoute(request.route());
         details.setFrequency(request.frequency());
         details.setInstructions(request.instructions());
-
-        medicationDetailsRepository.save(details);
-        access.wrote("ATTACH_MEDICATION", "CARE_TASK", careTaskPublicId, task.getPatientId());
-        return toResponse(details, task);
+        return details;
     }
 
     public MedicationDetailsResponse getByCareTask(UUID careTaskPublicId) {
