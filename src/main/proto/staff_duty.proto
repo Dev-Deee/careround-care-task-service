@@ -16,6 +16,7 @@ service StaffDutyService {
 message EndDutyRequest {
   string staff_id = 1;
   string admin_id = 2; // who switches the account off, for the audit log
+  bool again = 3;      // asked a second time, after the account is off: recorded only if something changed
 }
 
 message EndDutyResponse {
